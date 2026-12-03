@@ -313,6 +313,19 @@ export function App() {
     }));
   };
 
+  const handleApplyPreset = (appId: string, pluginId: string, presetValues: Record<string, unknown>) => {
+    setParamsState((prev) => ({
+      ...prev,
+      [appId]: {
+        ...(prev[appId] || {}),
+        [pluginId]: {
+          ...(prev[appId]?.[pluginId] || {}),
+          ...presetValues,
+        },
+      },
+    }));
+  };
+
   const handleResetPlugin = (app: AppManifest, pluginId: string) => {
     const plugin = app.plugins.find((p) => p.id === pluginId);
     if (!plugin) return;
@@ -564,6 +577,7 @@ export function App() {
                     plugin={plugin}
                     values={paramsState[app.id]?.[plugin.id] || {}}
                     onChange={(ctrlId, val) => handleParamChange(app.id, plugin.id, ctrlId, val)}
+                    onApplyPreset={(presetVals) => handleApplyPreset(app.id, plugin.id, presetVals)}
                     onResetPlugin={() => handleResetPlugin(app, plugin.id)}
                     onRunApp={() => handleRunApp(app.id, true)}
                     onCancelApp={() => handleCancelApp(app.id)}

@@ -27,6 +27,7 @@ export interface UIControl {
   step?: number;
   unit?: string;
   group?: string;
+  visibleWhen?: { controlId: string; equals: string | number | boolean };
   options?: ControlOption[];
 }
 

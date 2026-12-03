@@ -63,6 +63,14 @@
                 "step": { "type": "number" },
                 "unit": { "type": "string" },
                 "group": { "type": "string" },
+                "visibleWhen": {
+                  "type": "object",
+                  "required": ["controlId", "equals"],
+                  "properties": {
+                    "controlId": { "type": "string" },
+                    "equals": { "type": ["string", "number", "boolean"] }
+                  }
+                },
                 "options": {
                   "type": "array",
                   "items": {

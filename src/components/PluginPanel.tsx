@@ -1,13 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { RotateCcw, Play, Square, ChevronDown, ChevronRight, FolderOpen } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { RotateCcw, Play, Square, ChevronDown, ChevronRight, FolderOpen, BookmarkPlus, Trash2 } from 'lucide-react';
 import type { AppManifest, AppPlugin, UIControl } from '../types/appbench';
 import { FilePickerModal } from './FilePickerModal';
+
+interface SavedPreset {
+  name: string;
+  values: Record<string, unknown>;
+}
 
 interface PluginPanelProps {
   app: AppManifest;
   plugin: AppPlugin;
   values: Record<string, unknown>;
   onChange: (controlId: string, value: unknown) => void;
+  onApplyPreset?: (presetValues: Record<string, unknown>) => void;
   onResetPlugin: () => void;
   onRunApp: () => void;
   onCancelApp: () => void;
@@ -19,6 +25,7 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
   plugin,
   values,
   onChange,
+  onApplyPreset,
   onResetPlugin,
   onRunApp,
   onCancelApp,
@@ -27,10 +34,50 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [filePickerCtrlId, setFilePickerCtrlId] = useState<string | null>(null);
 
+  const presetStorageKey = `appbench.presets.${app.id}.${plugin.id}`;
+  const [presets, setPresets] = useState<SavedPreset[]>([]);
+  const [selectedPreset, setSelectedPreset] = useState('');
+  const [newPresetName, setNewPresetName] = useState('');
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(presetStorageKey);
+      setPresets(raw ? JSON.parse(raw) : []);
+    } catch {
+      setPresets([]);
+    }
+    setSelectedPreset('');
+  }, [presetStorageKey]);
+
+  const savePresets = (next: SavedPreset[]) => {
+    setPresets(next);
+    try {
+      localStorage.setItem(presetStorageKey, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSavePreset = () => {
+    const name = newPresetName.trim();
+    if (!name) return;
+    const filtered = presets.filter((p) => p.name !== name);
+    savePresets([...filtered, { name, values: { ...values } }]);
+    setSelectedPreset(name);
+    setNewPresetName('');
+  };
+
+  const isControlVisible = (ctrl: UIControl): boolean => {
+    if (!ctrl.visibleWhen) return true;
+    const targetCtrl = plugin.controls.find((c) => c.id === ctrl.visibleWhen!.controlId);
+    const targetVal = values[ctrl.visibleWhen.controlId] ?? targetCtrl?.default;
+    return targetVal === ctrl.visibleWhen.equals;
+  };
+
   const missingRequired = useMemo(() => {
     const missing = new Set<string>();
     for (const ctrl of plugin.controls) {
-      if (ctrl.type === 'section' || !ctrl.required) continue;
+      if (ctrl.type === 'section' || !ctrl.required || !isControlVisible(ctrl)) continue;
       const val = values[ctrl.id] ?? ctrl.default;
       if (val === undefined || val === null || val === '') {
         missing.add(ctrl.id);
@@ -202,12 +249,13 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
     );
   };
 
-  // Group controls while preserving order of first appearance
+  // Group visible controls while preserving order of first appearance
   const sections = useMemo(() => {
     const result: { group: string | null; controls: UIControl[] }[] = [];
     const groupMap = new Map<string, UIControl[]>();
 
     for (const ctrl of plugin.controls) {
+      if (!isControlVisible(ctrl)) continue;
       const grp = ctrl.group?.trim() || null;
       if (!grp) {
         result.push({ group: null, controls: [ctrl] });
@@ -222,7 +270,7 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
       }
     }
     return result;
-  }, [plugin.controls]);
+  }, [plugin.controls, values]);
 
   return (
     <div>
@@ -260,6 +308,72 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
             </button>
           )}
         </div>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          marginBottom: 14,
+          flexWrap: 'wrap',
+          fontSize: 12,
+        }}
+      >
+        <span style={{ color: 'var(--text-muted)' }}>Presets:</span>
+        <select
+          className="input-base"
+          style={{ width: 180, padding: '3px 8px', fontSize: 12 }}
+          value={selectedPreset}
+          onChange={(e) => {
+            const name = e.target.value;
+            setSelectedPreset(name);
+            const found = presets.find((p) => p.name === name);
+            if (found && onApplyPreset) onApplyPreset(found.values);
+          }}
+        >
+          <option value="">Load preset ({presets.length})...</option>
+          {presets.map((p) => (
+            <option key={p.name} value={p.name}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        {selectedPreset && (
+          <button
+            type="button"
+            className="btn-ghost"
+            title="Delete selected preset"
+            onClick={() => {
+              savePresets(presets.filter((p) => p.name !== selectedPreset));
+              setSelectedPreset('');
+            }}
+          >
+            <Trash2 size={13} />
+          </button>
+        )}
+        <input
+          className="input-base"
+          style={{ width: 160, padding: '3px 8px', fontSize: 12 }}
+          placeholder="New preset name..."
+          value={newPresetName}
+          onChange={(e) => setNewPresetName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleSavePreset();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="btn"
+          style={{ padding: '3px 9px', fontSize: 11.5 }}
+          disabled={!newPresetName.trim()}
+          onClick={handleSavePreset}
+        >
+          <BookmarkPlus size={12} /> Save Preset
+        </button>
       </div>
 
       <div className="controls-grid">
