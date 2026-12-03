@@ -3,9 +3,102 @@ import cors from 'cors';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { promisify } from 'node:util';
+import * as pty from 'node-pty';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { AppManifest, LoadedArtifact, RunResult } from '../src/types/appbench.ts';
+
+const execFileAsync = promisify(execFile);
+
+interface ShellProfile {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+}
+
+async function commandExists(cmd: string): Promise<string | null> {
+  if (path.isAbsolute(cmd)) {
+    try {
+      await fs.access(cmd);
+      return cmd;
+    } catch {
+      return null;
+    }
+  }
+  const finder = process.platform === 'win32' ? 'where.exe' : 'which';
+  try {
+    const { stdout } = await execFileAsync(finder, [cmd]);
+    const first = stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+    return first || null;
+  } catch {
+    return null;
+  }
+}
+
+let cachedProfiles: ShellProfile[] | null = null;
+
+async function getAvailableShellProfiles(): Promise<ShellProfile[]> {
+  if (cachedProfiles) return cachedProfiles;
+  const found: ShellProfile[] = [];
+
+  if (process.platform === 'win32') {
+    const candidates: { id: string; name: string; cmds: string[]; args: string[] }[] = [
+      { id: 'powershell', name: 'PowerShell', cmds: ['powershell.exe'], args: ['-NoLogo'] },
+      { id: 'pwsh', name: 'PowerShell 7', cmds: ['pwsh.exe'], args: ['-NoLogo'] },
+      { id: 'cmd', name: 'Command Prompt (cmd)', cmds: ['cmd.exe'], args: [] },
+      {
+        id: 'git-bash',
+        name: 'Git Bash',
+        cmds: [
+          'C:\\Program Files\\Git\\bin\\bash.exe',
+          'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+          'C:\\Software\\Git\\bin\\bash.exe',
+        ],
+        args: ['--login', '-i'],
+      },
+      { id: 'wsl', name: 'WSL', cmds: ['wsl.exe'], args: [] },
+    ];
+    for (const c of candidates) {
+      for (const cmdPath of c.cmds) {
+        const resolved = await commandExists(cmdPath);
+        if (resolved) {
+          found.push({ id: c.id, name: c.name, command: resolved, args: c.args });
+          break;
+        }
+      }
+    }
+  } else {
+    const envShell = process.env.SHELL;
+    const candidates: { id: string; name: string; cmd: string; args: string[] }[] = [
+      ...(envShell ? [{ id: 'default', name: path.basename(envShell), cmd: envShell, args: ['-l'] }] : []),
+      { id: 'bash', name: 'Bash', cmd: '/bin/bash', args: ['-l'] },
+      { id: 'zsh', name: 'Zsh', cmd: '/bin/zsh', args: ['-l'] },
+      { id: 'sh', name: 'sh', cmd: '/bin/sh', args: [] },
+    ];
+    const seenCmds = new Set<string>();
+    for (const c of candidates) {
+      if (seenCmds.has(c.cmd)) continue;
+      const resolved = await commandExists(c.cmd);
+      if (resolved) {
+        seenCmds.add(c.cmd);
+        found.push({ id: c.id, name: c.name, command: resolved, args: c.args });
+      }
+    }
+  }
+
+  if (found.length === 0) {
+    found.push({
+      id: 'fallback',
+      name: process.platform === 'win32' ? 'cmd' : 'sh',
+      command: process.platform === 'win32' ? 'cmd.exe' : '/bin/sh',
+      args: [],
+    });
+  }
+  cachedProfiles = found;
+  return found;
+}
 
 const ROOT_DIR = process.cwd();
 const APPS_DIR = path.join(ROOT_DIR, 'apps');
@@ -63,63 +156,62 @@ wss.on('connection', (ws, req) => {
   }
 
   if (channel === 'terminal') {
-    const isWin = process.platform === 'win32';
-    const shell = isWin ? 'powershell.exe' : process.env.SHELL || '/bin/bash';
-    const shellArgs = isWin ? ['-NoLogo', '-NoExit', '-Command', '-'] : [];
+    const profileId = url.searchParams.get('profile') || '';
+    const cols = Math.max(20, Number(url.searchParams.get('cols')) || 80);
+    const rows = Math.max(5, Number(url.searchParams.get('rows')) || 24);
 
-    const child = spawn(shell, shellArgs, {
-      cwd: ROOT_DIR,
-      env: { ...process.env, TERM: 'xterm-256color' },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    getAvailableShellProfiles().then((profiles) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const profile = profiles.find((p) => p.id === profileId) || profiles[0];
 
-    ws.send(
-      JSON.stringify({
-        channel: 'terminal',
-        type: 'data',
-        data: `AppBench Terminal (${shell}) — cwd: ${ROOT_DIR}\r\n`,
-      })
-    );
+      const ptyProc = pty.spawn(profile.command, profile.args, {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd: ROOT_DIR,
+        env: { ...process.env, TERM: 'xterm-256color' } as Record<string, string>,
+      });
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ channel: 'terminal', type: 'data', data: chunk.toString() }));
-      }
-    });
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ channel: 'terminal', type: 'data', data: chunk.toString() }));
-      }
-    });
-
-    child.on('exit', (code) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(
-          JSON.stringify({
-            channel: 'terminal',
-            type: 'data',
-            data: `\r\n[Shell exited with code ${code}]\r\n`,
-          })
-        );
-      }
-    });
-
-    ws.on('message', (raw) => {
-      try {
-        const parsed = JSON.parse(raw.toString());
-        if (parsed.type === 'input' && typeof parsed.data === 'string') {
-          child.stdin.write(parsed.data);
+      const dataSub = ptyProc.onData((data: string) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ channel: 'terminal', type: 'data', data }));
         }
-      } catch {
-        child.stdin.write(raw.toString());
-      }
-    });
+      });
 
-    ws.on('close', () => {
-      if (!child.killed) {
-        child.kill();
-      }
+      const exitSub = ptyProc.onExit(({ exitCode }) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              channel: 'terminal',
+              type: 'data',
+              data: `\r\n[${profile.name} exited with code ${exitCode}]\r\n`,
+            })
+          );
+        }
+      });
+
+      ws.on('message', (raw) => {
+        try {
+          const parsed = JSON.parse(raw.toString());
+          if (parsed.type === 'input' && typeof parsed.data === 'string') {
+            ptyProc.write(parsed.data);
+          } else if (parsed.type === 'resize' && typeof parsed.cols === 'number' && typeof parsed.rows === 'number') {
+            ptyProc.resize(Math.max(20, parsed.cols), Math.max(5, parsed.rows));
+          }
+        } catch {
+          ptyProc.write(raw.toString());
+        }
+      });
+
+      ws.on('close', () => {
+        dataSub.dispose();
+        exitSub.dispose();
+        try {
+          ptyProc.kill();
+        } catch {
+          // already exited
+        }
+      });
     });
   }
 });
@@ -281,6 +373,15 @@ async function loadPostprocessArtifacts(
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, platform: process.platform });
+});
+
+app.get('/api/terminal/profiles', async (_req, res) => {
+  try {
+    const profiles = await getAvailableShellProfiles();
+    res.json({ profiles, defaultProfileId: profiles[0]?.id || '' });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
 });
 
 app.get('/api/fs/list', async (req, res) => {

@@ -33,4 +33,5 @@ This document tracks identified bugs, imperfections, and future improvement idea
 
 ### Visualization & Terminal
 - [x] **Interactive Charts & Export**: Add hover crosshairs/readouts on `SvgChart` and **Export CSV / PNG** buttons on chart and table cards in `ResultsPanel.tsx`.
-- [ ] **Native PTY Terminal (`node-pty`)**: Replace the line-buffered stdio pipe in `server/index.ts` and `BottomPanel.tsx` with `node-pty` and forward `FitAddon` resize events (`cols`, `rows`) for full interactive CLI support.
+- [x] **Native PTY Terminal (`node-pty`)**: Replace the line-buffered stdio pipe in `server/index.ts` and `BottomPanel.tsx` with `node-pty`, auto-discover system shells (`PowerShell`, `cmd`, `Git Bash`, `WSL`, `bash`/`zsh`), and forward `FitAddon` resize events (`cols`, `rows`).
+- [x] **Draggable & Reorderable Middle Tabs**: Support drag-and-drop reordering for both the top-level app switcher tabs and the second-layer inner tabs.

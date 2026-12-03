@@ -12,6 +12,12 @@ export interface LogEntry {
 interface TerminalSession {
   id: string;
   name: string;
+  profileId: string;
+}
+
+interface ShellProfile {
+  id: string;
+  name: string;
 }
 
 interface BottomPanelProps {
@@ -28,10 +34,11 @@ interface BottomPanelProps {
 
 const XtermInstance: React.FC<{
   sessionId: string;
+  profileId: string;
   active: boolean;
   theme: ThemePalette;
   panelSizeSignal: string;
-}> = ({ active, theme, panelSizeSignal }) => {
+}> = ({ profileId, active, theme, panelSizeSignal }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -45,7 +52,7 @@ const XtermInstance: React.FC<{
       fontSize: 13,
       fontFamily: "'Cascadia Code', 'Fira Code', Consolas, 'Courier New', monospace",
       theme: theme.xterm,
-      convertEol: true,
+      convertEol: false,
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
@@ -56,7 +63,14 @@ const XtermInstance: React.FC<{
     fitRef.current = fitAddon;
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws?channel=terminal`);
+    const params = new URLSearchParams({
+      channel: 'terminal',
+      cols: String(term.cols || 80),
+      rows: String(term.rows || 24),
+    });
+    if (profileId) params.set('profile', profileId);
+
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws?${params.toString()}`);
     wsRef.current = ws;
 
     ws.onmessage = (evt) => {
@@ -70,56 +84,15 @@ const XtermInstance: React.FC<{
       }
     };
 
-    // Line-buffered interactive shell bridge with command history & Ctrl+C
-    let currentLine = '';
-    const history: string[] = [];
-    let historyIdx = -1;
+    const dataDisp = term.onData((data) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'input', data }));
+      }
+    });
 
-    const replaceCurrentLine = (nextLine: string) => {
-      const clearSeq = '\b \b'.repeat(currentLine.length);
-      term.write(clearSeq + nextLine);
-      currentLine = nextLine;
-    };
-
-    term.onData((data) => {
-      if (ws.readyState !== WebSocket.OPEN) return;
-
-      if (data === '\r') {
-        term.write('\r\n');
-        if (currentLine.trim()) {
-          history.unshift(currentLine);
-          historyIdx = -1;
-        }
-        ws.send(JSON.stringify({ type: 'input', data: `${currentLine}\n` }));
-        currentLine = '';
-      } else if (data === '\u007f' || data === '\b') {
-        if (currentLine.length > 0) {
-          currentLine = currentLine.slice(0, -1);
-          term.write('\b \b');
-        }
-      } else if (data === '\u0003') {
-        // Ctrl+C
-        term.write('^C\r\n');
-        currentLine = '';
-        ws.send(JSON.stringify({ type: 'input', data: '\u0003' }));
-      } else if (data === '\u001b[A') {
-        // Up arrow
-        if (history.length > 0 && historyIdx + 1 < history.length) {
-          historyIdx += 1;
-          replaceCurrentLine(history[historyIdx]);
-        }
-      } else if (data === '\u001b[B') {
-        // Down arrow
-        if (historyIdx > 0) {
-          historyIdx -= 1;
-          replaceCurrentLine(history[historyIdx]);
-        } else if (historyIdx === 0) {
-          historyIdx = -1;
-          replaceCurrentLine('');
-        }
-      } else if (data >= ' ' || data === '\t') {
-        currentLine += data;
-        term.write(data);
+    const resizeDisp = term.onResize(({ cols, rows }) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols, rows }));
       }
     });
 
@@ -128,10 +101,12 @@ const XtermInstance: React.FC<{
 
     return () => {
       window.removeEventListener('resize', onWindowResize);
+      dataDisp.dispose();
+      resizeDisp.dispose();
       ws.close();
       term.dispose();
     };
-  }, []);
+  }, [profileId]);
 
   // Update xterm theme live when user switches VS Code theme
   useEffect(() => {
@@ -171,8 +146,26 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
   theme,
 }) => {
   const outputRef = useRef<HTMLDivElement>(null);
-  const [sessions, setSessions] = useState<TerminalSession[]>([{ id: 'term-1', name: 'shell' }]);
+  const [profiles, setProfiles] = useState<ShellProfile[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState<string>('');
+  const [sessions, setSessions] = useState<TerminalSession[]>([{ id: 'term-1', name: 'PowerShell', profileId: '' }]);
   const [activeSessionId, setActiveSessionId] = useState('term-1');
+
+  useEffect(() => {
+    fetch('/api/terminal/profiles')
+      .then((r) => (r.ok ? r.json() : { profiles: [], defaultProfileId: '' }))
+      .then((data: { profiles?: ShellProfile[]; defaultProfileId?: string }) => {
+        const list = data.profiles || [];
+        setProfiles(list);
+        const defId = data.defaultProfileId || list[0]?.id || '';
+        setSelectedProfileId(defId);
+        const defName = list.find((p) => p.id === defId)?.name || 'shell';
+        setSessions((prev) =>
+          prev.map((s) => (s.id === 'term-1' && !s.profileId ? { ...s, name: defName, profileId: defId } : s))
+        );
+      })
+      .catch(() => {});
+  }, []);
 
   const [panelHeight, setPanelHeight] = useState(250);
   const [panelWidth, setPanelWidth] = useState(380);
@@ -216,9 +209,11 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
     window.addEventListener('mouseup', onMouseUp);
   };
 
-  const addTerminalSession = () => {
+  const addTerminalSession = (profileOverride?: string) => {
+    const pid = profileOverride || selectedProfileId;
+    const pName = profiles.find((p) => p.id === pid)?.name || 'shell';
     const id = `term-${Date.now()}`;
-    setSessions((prev) => [...prev, { id, name: `shell ${prev.length + 1}` }]);
+    setSessions((prev) => [...prev, { id, name: pName, profileId: pid }]);
     setActiveSessionId(id);
     onTabChange('terminal');
   };
@@ -227,7 +222,8 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
     setSessions((prev) => {
       const next = prev.filter((s) => s.id !== id);
       if (next.length === 0) {
-        const fallback = { id: `term-${Date.now()}`, name: 'shell' };
+        const pName = profiles.find((p) => p.id === selectedProfileId)?.name || 'shell';
+        const fallback = { id: `term-${Date.now()}`, name: pName, profileId: selectedProfileId };
         setActiveSessionId(fallback.id);
         return [fallback];
       }
@@ -284,7 +280,22 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
           <div className="panel-actions">
             {activeTab === 'terminal' ? (
               <>
-                <button className="btn-ghost" title="New Terminal" onClick={addTerminalSession}>
+                {profiles.length > 0 && (
+                  <select
+                    className="input-base"
+                    style={{ width: 145, padding: '2px 6px', fontSize: 11.5, marginRight: 4 }}
+                    value={selectedProfileId}
+                    onChange={(e) => setSelectedProfileId(e.target.value)}
+                    title="Select shell profile for new terminals"
+                  >
+                    {profiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button className="btn-ghost" title="New Terminal" onClick={() => addTerminalSession()}>
                   <i className="codicon codicon-add" />
                 </button>
                 <button
@@ -369,6 +380,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
               <XtermInstance
                 key={s.id}
                 sessionId={s.id}
+                profileId={s.profileId}
                 active={s.id === activeSessionId}
                 theme={theme}
                 panelSizeSignal={sizeSignal}
