@@ -27,7 +27,7 @@ This document tracks identified bugs, imperfections, and future improvement idea
 
 ### UI Controls & Manifest Editor
 - [x] **Implement Unused Schema Features (`group`, `required`)**: Support collapsible parameter groups (`group`) and required-field validation (`required`) in `PluginPanel.tsx` (conditional `visibleWhen` still pending).
-- [ ] **File Picker / Path Autocomplete**: Add a server-backed file/folder picker modal for `type: "file"` controls.
+- [x] **File Picker / Path Autocomplete**: Add a server-backed file picker modal (`GET /api/fs/list` + `FilePickerModal`) for `type: "file"` controls.
 - [x] **Persist Parameter Presets**: Save `paramsState` per app in `localStorage` so values survive reloads (named presets still pending).
 - [ ] **Live JSON Schema Validation**: Validate `appbench.json` edits in `ManifestEditorPanel.tsx` against `schemas/appbench.schema.json` (e.g., via `ajv`) before saving.
 

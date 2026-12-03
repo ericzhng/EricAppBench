@@ -283,6 +283,41 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, platform: process.platform });
 });
 
+app.get('/api/fs/list', async (req, res) => {
+  try {
+    const rawDir = typeof req.query.dir === 'string' ? req.query.dir : '';
+    const appId = typeof req.query.appId === 'string' ? path.basename(req.query.appId) : '';
+    const defaultDir = appId ? path.join('apps', appId) : '.';
+    const targetDir = resolveWithin(ROOT_DIR, rawDir || defaultDir);
+
+    const dirents = await fs.readdir(targetDir, { withFileTypes: true });
+    const entries = dirents
+      .filter((d) => d.name !== 'node_modules' && d.name !== '.git')
+      .map((d) => {
+        const absPath = path.join(targetDir, d.name);
+        return {
+          name: d.name,
+          relPath: path.relative(ROOT_DIR, absPath).replaceAll('\\', '/'),
+          absPath,
+          isDirectory: d.isDirectory(),
+        };
+      })
+      .sort((a, b) => {
+        if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+
+    const relCurrent = path.relative(ROOT_DIR, targetDir).replaceAll('\\', '/') || '.';
+    const parentAbs = path.dirname(targetDir);
+    const parentRel =
+      targetDir === ROOT_DIR ? null : path.relative(ROOT_DIR, parentAbs).replaceAll('\\', '/') || '.';
+
+    res.json({ currentDir: relCurrent, parentDir: parentRel, entries });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
 app.get('/api/apps', async (_req, res) => {
   try {
     const apps = await discoverApps();

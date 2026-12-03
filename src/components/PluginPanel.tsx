@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { RotateCcw, Play, Square, ChevronDown, ChevronRight } from 'lucide-react';
+import { RotateCcw, Play, Square, ChevronDown, ChevronRight, FolderOpen } from 'lucide-react';
 import type { AppManifest, AppPlugin, UIControl } from '../types/appbench';
+import { FilePickerModal } from './FilePickerModal';
 
 interface PluginPanelProps {
   app: AppManifest;
@@ -24,6 +25,7 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
   isRunning,
 }) => {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [filePickerCtrlId, setFilePickerCtrlId] = useState<string | null>(null);
 
   const missingRequired = useMemo(() => {
     const missing = new Set<string>();
@@ -80,14 +82,25 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
         )}
 
         {ctrl.type === 'file' && (
-          <input
-            id={`ctrl-${plugin.id}-${ctrl.id}`}
-            className="input-base"
-            type="text"
-            value={String(rawVal)}
-            placeholder={ctrl.placeholder || '/path/to/file'}
-            onChange={(e) => onChange(ctrl.id, e.target.value)}
-          />
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              id={`ctrl-${plugin.id}-${ctrl.id}`}
+              className="input-base"
+              type="text"
+              style={{ flex: 1 }}
+              value={String(rawVal)}
+              placeholder={ctrl.placeholder || '/path/to/file'}
+              onChange={(e) => onChange(ctrl.id, e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setFilePickerCtrlId(ctrl.id)}
+              title="Browse workspace files"
+            >
+              <FolderOpen size={13} /> Browse
+            </button>
+          </div>
         )}
 
         {ctrl.type === 'textarea' && (
@@ -271,6 +284,17 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
           );
         })}
       </div>
+
+      <FilePickerModal
+        open={filePickerCtrlId !== null}
+        appId={app.id}
+        onClose={() => setFilePickerCtrlId(null)}
+        onSelect={(selectedPath) => {
+          if (filePickerCtrlId) {
+            onChange(filePickerCtrlId, selectedPath);
+          }
+        }}
+      />
     </div>
   );
 };
