@@ -1,0 +1,461 @@
+import express from 'express';
+import cors from 'cors';
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { WebSocketServer, WebSocket } from 'ws';
+import type { AppManifest, LoadedArtifact, RunResult } from '../src/types/appbench.ts';
+
+const ROOT_DIR = process.cwd();
+const APPS_DIR = path.join(ROOT_DIR, 'apps');
+const RUNS_DIR = path.join(ROOT_DIR, '.runs');
+const DOCS_DIR = path.join(ROOT_DIR, 'docs');
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
+const PORT = Number(process.env.PORT || 3001);
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: '5mb' }));
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+const outputClients = new Set<WebSocket>();
+
+function broadcastOutput(payload: {
+  type: 'log' | 'status' | 'clear';
+  stream?: 'stdout' | 'stderr' | 'system';
+  text?: string;
+  runId?: string;
+  appId?: string;
+}) {
+  const msg = JSON.stringify({ channel: 'output', ...payload });
+  for (const client of outputClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(msg);
+    }
+  }
+}
+
+wss.on('connection', (ws, req) => {
+  const url = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
+  const channel = url.searchParams.get('channel') || 'output';
+
+  if (channel === 'output') {
+    outputClients.add(ws);
+    ws.on('close', () => outputClients.delete(ws));
+    return;
+  }
+
+  if (channel === 'terminal') {
+    const isWin = process.platform === 'win32';
+    const shell = isWin ? 'powershell.exe' : process.env.SHELL || '/bin/bash';
+    const shellArgs = isWin ? ['-NoLogo', '-NoExit', '-Command', '-'] : [];
+
+    const child = spawn(shell, shellArgs, {
+      cwd: ROOT_DIR,
+      env: { ...process.env, TERM: 'xterm-256color' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    ws.send(
+      JSON.stringify({
+        channel: 'terminal',
+        type: 'data',
+        data: `AppBench Terminal (${shell}) — cwd: ${ROOT_DIR}\r\n`,
+      })
+    );
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ channel: 'terminal', type: 'data', data: chunk.toString() }));
+      }
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ channel: 'terminal', type: 'data', data: chunk.toString() }));
+      }
+    });
+
+    child.on('exit', (code) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            channel: 'terminal',
+            type: 'data',
+            data: `\r\n[Shell exited with code ${code}]\r\n`,
+          })
+        );
+      }
+    });
+
+    ws.on('message', (raw) => {
+      try {
+        const parsed = JSON.parse(raw.toString());
+        if (parsed.type === 'input' && typeof parsed.data === 'string') {
+          child.stdin.write(parsed.data);
+        }
+      } catch {
+        child.stdin.write(raw.toString());
+      }
+    });
+
+    ws.on('close', () => {
+      if (!child.killed) {
+        child.kill();
+      }
+    });
+  }
+});
+
+async function discoverApps(): Promise<AppManifest[]> {
+  await fs.mkdir(APPS_DIR, { recursive: true });
+  const entries = await fs.readdir(APPS_DIR, { withFileTypes: true });
+  const manifests: AppManifest[] = [];
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const manifestPath = path.join(APPS_DIR, entry.name, 'appbench.json');
+    try {
+      const raw = await fs.readFile(manifestPath, 'utf-8');
+      const parsed = JSON.parse(raw) as AppManifest;
+      manifests.push(parsed);
+    } catch {
+      // Skip folders without a valid appbench.json
+    }
+  }
+  return manifests.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function getAppManifest(appId: string): Promise<{ manifest: AppManifest; appDir: string }> {
+  const safeId = path.basename(appId);
+  const appDir = path.join(APPS_DIR, safeId);
+  const manifestPath = path.join(appDir, 'appbench.json');
+  const raw = await fs.readFile(manifestPath, 'utf-8');
+  return { manifest: JSON.parse(raw) as AppManifest, appDir };
+}
+
+function resolveTemplate(
+  template: string,
+  vars: {
+    configFile: string;
+    outputDir: string;
+    appDir: string;
+    params: Record<string, unknown>;
+  }
+): string {
+  return template
+    .replaceAll('{{configFile}}', vars.configFile)
+    .replaceAll('{{outputDir}}', vars.outputDir)
+    .replaceAll('{{appDir}}', vars.appDir)
+    .replace(/\{\{params\.([a-zA-Z0-9_-]+)\}\}/g, (_, key) => {
+      const val = vars.params[key];
+      return val !== undefined && val !== null ? String(val) : '';
+    });
+}
+
+function runCommandProcess(
+  command: string,
+  args: string[],
+  cwd: string,
+  env: Record<string, string> | undefined,
+  timeoutSec: number,
+  runId: string,
+  appId: string
+): Promise<{ exitCode: number | null }> {
+  return new Promise((resolve, reject) => {
+    broadcastOutput({
+      type: 'log',
+      stream: 'system',
+      text: `$ ${command} ${args.join(' ')}\n`,
+      runId,
+      appId,
+    });
+
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...process.env, ...env },
+      shell: process.platform === 'win32',
+    });
+
+    const timer = setTimeout(() => {
+      child.kill();
+      broadcastOutput({
+        type: 'log',
+        stream: 'stderr',
+        text: `\n[Timeout after ${timeoutSec}s]\n`,
+        runId,
+        appId,
+      });
+    }, timeoutSec * 1000);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      broadcastOutput({ type: 'log', stream: 'stdout', text: chunk.toString(), runId, appId });
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      broadcastOutput({ type: 'log', stream: 'stderr', text: chunk.toString(), runId, appId });
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ exitCode: code });
+    });
+  });
+}
+
+async function loadPostprocessArtifacts(
+  manifest: AppManifest,
+  outputDir: string
+): Promise<LoadedArtifact[]> {
+  const outputs = manifest.postprocessing?.outputs || [];
+  const artifacts: LoadedArtifact[] = [];
+
+  for (const out of outputs) {
+    const filePath = path.join(outputDir, out.file);
+    try {
+      if (out.type === 'image') {
+        const buf = await fs.readFile(filePath);
+        const ext = path.extname(out.file).toLowerCase().replace('.', '') || 'png';
+        const mime = ext === 'svg' ? 'image/svg+xml' : `image/${ext}`;
+        artifacts.push({
+          type: 'image',
+          title: out.title,
+          file: out.file,
+          data: `data:${mime};base64,${buf.toString('base64')}`,
+        });
+      } else if (out.type === 'markdown') {
+        const text = await fs.readFile(filePath, 'utf-8');
+        artifacts.push({ type: 'markdown', title: out.title, file: out.file, data: text });
+      } else {
+        const raw = await fs.readFile(filePath, 'utf-8');
+        artifacts.push({
+          type: out.type,
+          title: out.title,
+          file: out.file,
+          data: JSON.parse(raw),
+        });
+      }
+    } catch {
+      // Artifact not generated or unreadable; skip gracefully
+    }
+  }
+  return artifacts;
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, platform: process.platform });
+});
+
+app.get('/api/apps', async (_req, res) => {
+  try {
+    const apps = await discoverApps();
+    res.json({ apps });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.get('/api/docs/adding-tools', async (_req, res) => {
+  try {
+    const content = await fs.readFile(path.join(DOCS_DIR, 'ADDING_TOOLS.md'), 'utf-8');
+    res.json({ title: 'Hub Guide: Adding Tools & Custom Controls', content });
+  } catch (err) {
+    res.status(404).json({ error: (err as Error).message });
+  }
+});
+
+app.get('/api/apps/:id/knowledge', async (req, res) => {
+  try {
+    const { manifest, appDir } = await getAppManifest(req.params.id);
+    let content = manifest.knowledge?.content || '';
+    if (manifest.knowledge?.file) {
+      content = await fs.readFile(path.join(appDir, manifest.knowledge.file), 'utf-8');
+    }
+    res.json({
+      title: manifest.knowledge?.title || `${manifest.name} Knowledge`,
+      content: content || `# ${manifest.name}\n\n${manifest.description || 'No documentation provided.'}`,
+    });
+  } catch (err) {
+    res.status(404).json({ error: (err as Error).message });
+  }
+});
+
+app.put('/api/apps/:id/manifest', async (req, res) => {
+  try {
+    const safeId = path.basename(req.params.id);
+    const appDir = path.join(APPS_DIR, safeId);
+    const manifest = req.body as AppManifest;
+    if (!manifest || !manifest.id || !manifest.name || !manifest.execution) {
+      res.status(400).json({ error: 'Invalid appbench.json: id, name, and execution are required.' });
+      return;
+    }
+    await fs.writeFile(path.join(appDir, 'appbench.json'), JSON.stringify(manifest, null, 2), 'utf-8');
+    res.json({ ok: true, manifest });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/apps', async (req, res) => {
+  try {
+    const manifest = req.body as AppManifest;
+    if (!manifest?.id || !/^[a-z0-9-]+$/.test(manifest.id)) {
+      res.status(400).json({ error: 'App id must be lowercase kebab-case (a-z, 0-9, -).' });
+      return;
+    }
+    const appDir = path.join(APPS_DIR, manifest.id);
+    await fs.mkdir(appDir, { recursive: true });
+    await fs.writeFile(path.join(appDir, 'appbench.json'), JSON.stringify(manifest, null, 2), 'utf-8');
+    if (manifest.knowledge?.file) {
+      const kbPath = path.join(appDir, manifest.knowledge.file);
+      try {
+        await fs.access(kbPath);
+      } catch {
+        await fs.writeFile(
+          kbPath,
+          `# ${manifest.name}\n\n${manifest.description || 'Add your tool documentation here.'}\n`,
+          'utf-8'
+        );
+      }
+    }
+    res.status(201).json({ ok: true, manifest });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/apps/:id/run', async (req, res) => {
+  const startedAt = Date.now();
+  const runId = `${req.params.id}-${Date.now()}`;
+  try {
+    const { manifest, appDir } = await getAppManifest(req.params.id);
+    const { params = {}, byPlugin = {}, runPostprocess = true } = req.body as {
+      params?: Record<string, unknown>;
+      byPlugin?: Record<string, Record<string, unknown>>;
+      runPostprocess?: boolean;
+    };
+
+    const runDir = path.join(RUNS_DIR, runId);
+    const outputDir = path.join(runDir, 'output');
+    await fs.mkdir(outputDir, { recursive: true });
+
+    const configFile = path.join(runDir, 'params.json');
+    await fs.writeFile(
+      configFile,
+      JSON.stringify({ ...params, _byPlugin: byPlugin }, null, 2),
+      'utf-8'
+    );
+
+    const cwd = path.resolve(appDir, manifest.execution.workingDir || '.');
+    const resolvedArgs = (manifest.execution.args || []).map((a) =>
+      resolveTemplate(a, { configFile, outputDir, appDir, params })
+    );
+
+    broadcastOutput({
+      type: 'log',
+      stream: 'system',
+      text: `\n=== [${manifest.name}] Starting Analysis (${runId}) ===\n`,
+      runId,
+      appId: manifest.id,
+    });
+
+    const execResult = await runCommandProcess(
+      manifest.execution.command,
+      resolvedArgs,
+      cwd,
+      manifest.execution.env,
+      manifest.execution.timeoutSec || 300,
+      runId,
+      manifest.id
+    );
+
+    let finalExit = execResult.exitCode;
+
+    if (finalExit === 0 && runPostprocess && manifest.postprocessing?.command) {
+      broadcastOutput({
+        type: 'log',
+        stream: 'system',
+        text: `\n--- [${manifest.name}] Running Postprocessing ---\n`,
+        runId,
+        appId: manifest.id,
+      });
+      const postArgs = (manifest.postprocessing.args || []).map((a) =>
+        resolveTemplate(a, { configFile, outputDir, appDir, params })
+      );
+      const postResult = await runCommandProcess(
+        manifest.postprocessing.command,
+        postArgs,
+        cwd,
+        manifest.execution.env,
+        manifest.execution.timeoutSec || 300,
+        runId,
+        manifest.id
+      );
+      finalExit = postResult.exitCode;
+    }
+
+    const artifacts = await loadPostprocessArtifacts(manifest, outputDir);
+    const durationMs = Date.now() - startedAt;
+
+    broadcastOutput({
+      type: 'log',
+      stream: 'system',
+      text: `=== [${manifest.name}] Finished with code ${finalExit} (${durationMs}ms) ===\n`,
+      runId,
+      appId: manifest.id,
+    });
+
+    const result: RunResult = {
+      runId,
+      appId: manifest.id,
+      status: finalExit === 0 ? 'success' : 'error',
+      exitCode: finalExit,
+      durationMs,
+      outputDir,
+      artifacts,
+    };
+    res.json(result);
+  } catch (err) {
+    const durationMs = Date.now() - startedAt;
+    broadcastOutput({
+      type: 'log',
+      stream: 'stderr',
+      text: `\n[Runner Error] ${(err as Error).message}\n`,
+      runId,
+      appId: req.params.id,
+    });
+    res.status(500).json({
+      runId,
+      appId: req.params.id,
+      status: 'error',
+      exitCode: 1,
+      durationMs,
+      outputDir: '',
+      artifacts: [],
+      error: (err as Error).message,
+    });
+  }
+});
+
+// Serve built frontend in production / desktop mode
+try {
+  await fs.access(DIST_DIR);
+  app.use(express.static(DIST_DIR));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  });
+} catch {
+  // Dev mode uses Vite dev server
+}
+
+server.listen(PORT, () => {
+  console.log(`AppBench server listening on http://localhost:${PORT}`);
+});
