@@ -1,0 +1,241 @@
+import React from 'react';
+import { marked } from 'marked';
+import type {
+  AppManifest,
+  ChartArtifactData,
+  LoadedArtifact,
+  RunResult,
+  TableArtifactData,
+} from '../types/appbench';
+
+interface ResultsPanelProps {
+  app: AppManifest;
+  result: RunResult | null;
+}
+
+const DEFAULT_COLORS = ['#38bdf8', '#4ec9b0', '#f59e0b', '#c586c0', '#f14c4c'];
+
+const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
+  const width = 760;
+  const height = 280;
+  const pad = { top: 20, right: 24, bottom: 42, left: 60 };
+
+  const allPoints = data.series.flatMap((s) => s.points);
+  if (allPoints.length === 0) {
+    return <div style={{ color: '#8b949e', padding: 12 }}>No chart points available.</div>;
+  }
+
+  const xs = allPoints.map((p) => p.x);
+  const ys = allPoints.map((p) => p.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+
+  const spanX = maxX - minX || 1;
+  const spanY = maxY - minY || 1;
+
+  const mapX = (x: number) => pad.left + ((x - minX) / spanX) * (width - pad.left - pad.right);
+  const mapY = (y: number) => height - pad.bottom - ((y - minY) / spanY) * (height - pad.top - pad.bottom);
+
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => minY + t * spanY);
+  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => minX + t * spanX);
+
+  return (
+    <div>
+      <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', maxWidth: 820, background: '#181818', borderRadius: 4, border: '1px solid #2b2b2b' }}>
+        {yTicks.map((yv, idx) => {
+          const py = mapY(yv);
+          return (
+            <g key={idx}>
+              <line x1={pad.left} y1={py} x2={width - pad.right} y2={py} stroke="#2b2b2b" strokeDasharray="3,3" />
+              <text x={pad.left - 8} y={py + 4} fill="#8b949e" fontSize="10" textAnchor="end">
+                {yv.toFixed(1)}
+              </text>
+            </g>
+          );
+        })}
+
+        {xTicks.map((xv, idx) => {
+          const px = mapX(xv);
+          return (
+            <g key={idx}>
+              <line x1={px} y1={pad.top} x2={px} y2={height - pad.bottom} stroke="#2b2b2b" strokeDasharray="3,3" />
+              <text x={px} y={height - pad.bottom + 16} fill="#8b949e" fontSize="10" textAnchor="middle">
+                {xv.toFixed(1)}
+              </text>
+            </g>
+          );
+        })}
+
+        {data.series.map((series, sIdx) => {
+          const color = series.color || DEFAULT_COLORS[sIdx % DEFAULT_COLORS.length];
+          const d = series.points
+            .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${mapX(pt.x).toFixed(2)} ${mapY(pt.y).toFixed(2)}`)
+            .join(' ');
+          return <path key={series.name} d={d} fill="none" stroke={color} strokeWidth={2} />;
+        })}
+
+        {data.xLabel && (
+          <text x={(width + pad.left - pad.right) / 2} y={height - 6} fill="#cccccc" fontSize="11" textAnchor="middle">
+            {data.xLabel}
+          </text>
+        )}
+        {data.yLabel && (
+          <text
+            x={14}
+            y={height / 2}
+            fill="#cccccc"
+            fontSize="11"
+            textAnchor="middle"
+            transform={`rotate(-90 14 ${height / 2})`}
+          >
+            {data.yLabel}
+          </text>
+        )}
+      </svg>
+
+      <div style={{ display: 'flex', gap: 16, marginTop: 8, flexWrap: 'wrap' }}>
+        {data.series.map((s, idx) => (
+          <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+            <span
+              style={{
+                width: 12,
+                height: 3,
+                background: s.color || DEFAULT_COLORS[idx % DEFAULT_COLORS.length],
+                display: 'inline-block',
+              }}
+            />
+            <span>{s.name}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const renderArtifact = (art: LoadedArtifact, idx: number) => {
+  return (
+    <div
+      key={`${art.file}-${idx}`}
+      style={{
+        background: '#252526',
+        border: '1px solid #3c3c3c',
+        borderRadius: 4,
+        padding: 16,
+        marginBottom: 18,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+        <h3 style={{ margin: 0, fontSize: 14.5, color: '#ffffff' }}>{art.title}</h3>
+        <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: '#8b949e' }}>{art.file}</span>
+      </div>
+
+      {art.type === 'chart' && <SvgChart data={art.data as ChartArtifactData} />}
+
+      {art.type === 'table' && (() => {
+        const tbl = art.data as TableArtifactData;
+        return (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+              <thead>
+                <tr>
+                  {tbl.columns.map((col) => (
+                    <th
+                      key={col}
+                      style={{
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        borderBottom: '1px solid #3c3c3c',
+                        color: '#ffffff',
+                        background: '#1e1e1e',
+                      }}
+                    >
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {tbl.rows.map((row, rIdx) => (
+                  <tr key={rIdx}>
+                    {row.map((cell, cIdx) => (
+                      <td
+                        key={cIdx}
+                        style={{
+                          padding: '7px 10px',
+                          borderBottom: '1px solid #2b2b2b',
+                          fontFamily: typeof cell === 'number' ? 'var(--font-mono)' : 'inherit',
+                        }}
+                      >
+                        {String(cell)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })()}
+
+      {art.type === 'markdown' && (
+        <div
+          className="markdown-body"
+          dangerouslySetInnerHTML={{ __html: marked.parse(String(art.data || ''), { async: false }) as string }}
+        />
+      )}
+
+      {art.type === 'image' && (
+        <img src={String(art.data)} alt={art.title} style={{ maxWidth: '100%', borderRadius: 4 }} />
+      )}
+
+      {art.type === 'json' && (
+        <pre style={{ background: '#181818', padding: 12, borderRadius: 4, overflowX: 'auto', fontSize: 12 }}>
+          {JSON.stringify(art.data, null, 2)}
+        </pre>
+      )}
+    </div>
+  );
+};
+
+export const ResultsPanel: React.FC<ResultsPanelProps> = ({ app, result }) => {
+  return (
+    <div>
+      <div className="panel-header">
+        <div>
+          <div style={{ fontSize: 11, color: '#4ec9b0', textTransform: 'uppercase', letterSpacing: 0.6 }}>
+            {app.name} &rsaquo; Postprocessing
+          </div>
+          <h2 className="panel-title">Analysis &amp; Postprocessing Results</h2>
+          {result ? (
+            <p className="panel-subtitle">
+              Run <code>{result.runId}</code> &bull; Status:{' '}
+              <strong style={{ color: result.status === 'success' ? '#4ec9b0' : '#f14c4c' }}>
+                {result.status.toUpperCase()}
+              </strong>{' '}
+              &bull; Duration: {result.durationMs} ms
+            </p>
+          ) : (
+            <p className="panel-subtitle">Click &ldquo;Run &amp; Postprocess&rdquo; in the top bar to execute this tool.</p>
+          )}
+        </div>
+      </div>
+
+      {!result && (
+        <div style={{ color: '#8b949e', padding: '24px 0' }}>
+          No run results yet for <strong>{app.name}</strong>.
+        </div>
+      )}
+
+      {result && result.artifacts.length === 0 && (
+        <div style={{ color: '#8b949e', padding: '16px 0' }}>
+          Run finished (exit code {result.exitCode}), but no postprocessing artifacts were found in{' '}
+          <code>{result.outputDir}</code>. Check the Output tab below for details.
+        </div>
+      )}
+
+      {result && result.artifacts.map(renderArtifact)}
+    </div>
+  );
+};
