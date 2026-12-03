@@ -183,10 +183,11 @@ function runCommandProcess(
       appId,
     });
 
+    const useWinShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(command);
     const child = spawn(command, args, {
       cwd,
       env: { ...process.env, ...env },
-      shell: process.platform === 'win32',
+      shell: useWinShell,
     });
 
     const timer = setTimeout(() => {

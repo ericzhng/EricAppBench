@@ -14,7 +14,7 @@ This document tracks identified bugs, imperfections, and future improvement idea
 - [x] **Output WebSocket reconnect & knowledge cache invalidation**: Automatically reconnect the `/ws?channel=output` WebSocket if the backend restarts, and invalidate `knowledgeCache` on refresh or manifest save.
 - [x] **App-scoped workspace tabs & simplified chrome**: Remove unused titlebar run controls and left-panel buttons (`Hub Guide`, `Add New App`, `Terminal`, `Refresh`), and add an app switcher bar so each app's inner tabs are isolated and preserved when switching.
 - [x] **Markdown HTML sanitization**: Sanitize `marked.parse(...)` output before rendering via `dangerouslySetInnerHTML`.
-- [ ] **Shell argument quoting**: Avoid `shell: true` injection/quoting issues when interpolating `{{params.<key>}}` or paths with spaces.
+- [x] **Shell argument quoting**: Avoid `shell: true` injection/quoting issues when interpolating `{{params.<key>}}` or paths with spaces.
 
 ---
 
