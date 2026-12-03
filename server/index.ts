@@ -42,6 +42,7 @@ function broadcastOutput(payload: {
   text?: string;
   runId?: string;
   appId?: string;
+  result?: RunResult;
 }) {
   const msg = JSON.stringify({ channel: 'output', ...payload });
   for (const client of outputClients) {
@@ -436,119 +437,145 @@ app.post('/api/apps/:id/cancel', (req, res) => {
 
 app.post('/api/apps/:id/run', async (req, res) => {
   const startedAt = Date.now();
-  const runId = `${req.params.id}-${Date.now()}`;
-  const runState = { appId: path.basename(req.params.id), cancelled: false, kill: () => {} };
-  activeRuns.set(runId, runState);
+  const safeAppId = path.basename(req.params.id);
+  const runId = `${safeAppId}-${Date.now()}`;
+  const runState = { appId: safeAppId, cancelled: false, kill: () => {} };
+
+  let manifest: AppManifest;
+  let appDir: string;
   try {
-    const { manifest, appDir } = await getAppManifest(req.params.id);
-    const { params = {}, byPlugin = {}, runPostprocess = true } = req.body as {
-      params?: Record<string, unknown>;
-      byPlugin?: Record<string, Record<string, unknown>>;
-      runPostprocess?: boolean;
-    };
+    const loaded = await getAppManifest(safeAppId);
+    manifest = loaded.manifest;
+    appDir = loaded.appDir;
+  } catch (err) {
+    res.status(404).json({ error: (err as Error).message });
+    return;
+  }
 
-    const runDir = path.join(RUNS_DIR, runId);
-    const outputDir = path.join(runDir, 'output');
-    await fs.mkdir(outputDir, { recursive: true });
+  const { params = {}, byPlugin = {}, runPostprocess = true } = req.body as {
+    params?: Record<string, unknown>;
+    byPlugin?: Record<string, Record<string, unknown>>;
+    runPostprocess?: boolean;
+  };
 
-    const configFile = path.join(runDir, 'params.json');
-    await fs.writeFile(
-      configFile,
-      JSON.stringify({ ...params, _byPlugin: byPlugin }, null, 2),
-      'utf-8'
-    );
+  activeRuns.set(runId, runState);
+  res.status(202).json({ runId, appId: manifest.id, status: 'running' });
 
-    const cwd = resolveWithin(appDir, manifest.execution.workingDir || '.');
-    const resolvedArgs = (manifest.execution.args || []).map((a) =>
-      resolveTemplate(a, { configFile, outputDir, appDir, params })
-    );
+  // Execute asynchronously and broadcast final RunResult over WebSocket
+  (async () => {
+    try {
+      const runDir = path.join(RUNS_DIR, runId);
+      const outputDir = path.join(runDir, 'output');
+      await fs.mkdir(outputDir, { recursive: true });
 
-    broadcastOutput({
-      type: 'log',
-      stream: 'system',
-      text: `\n=== [${manifest.name}] Starting Analysis (${runId}) ===\n`,
-      runId,
-      appId: manifest.id,
-    });
+      const configFile = path.join(runDir, 'params.json');
+      await fs.writeFile(
+        configFile,
+        JSON.stringify({ ...params, _byPlugin: byPlugin }, null, 2),
+        'utf-8'
+      );
 
-    const execResult = await runCommandProcess(
-      manifest.execution.command,
-      resolvedArgs,
-      cwd,
-      manifest.execution.env,
-      manifest.execution.timeoutSec || 300,
-      runId,
-      manifest.id
-    );
+      const cwd = resolveWithin(appDir, manifest.execution.workingDir || '.');
+      const resolvedArgs = (manifest.execution.args || []).map((a) =>
+        resolveTemplate(a, { configFile, outputDir, appDir, params })
+      );
 
-    let finalExit = execResult.exitCode;
-
-    if (finalExit === 0 && !runState.cancelled && runPostprocess && manifest.postprocessing?.command) {
       broadcastOutput({
         type: 'log',
         stream: 'system',
-        text: `\n--- [${manifest.name}] Running Postprocessing ---\n`,
+        text: `\n=== [${manifest.name}] Starting Analysis (${runId}) ===\n`,
         runId,
         appId: manifest.id,
       });
-      const postArgs = (manifest.postprocessing.args || []).map((a) =>
-        resolveTemplate(a, { configFile, outputDir, appDir, params })
-      );
-      const postResult = await runCommandProcess(
-        manifest.postprocessing.command,
-        postArgs,
+
+      const execResult = await runCommandProcess(
+        manifest.execution.command,
+        resolvedArgs,
         cwd,
         manifest.execution.env,
         manifest.execution.timeoutSec || 300,
         runId,
         manifest.id
       );
-      finalExit = postResult.exitCode;
+
+      let finalExit = execResult.exitCode;
+
+      if (finalExit === 0 && !runState.cancelled && runPostprocess && manifest.postprocessing?.command) {
+        broadcastOutput({
+          type: 'log',
+          stream: 'system',
+          text: `\n--- [${manifest.name}] Running Postprocessing ---\n`,
+          runId,
+          appId: manifest.id,
+        });
+        const postArgs = (manifest.postprocessing.args || []).map((a) =>
+          resolveTemplate(a, { configFile, outputDir, appDir, params })
+        );
+        const postResult = await runCommandProcess(
+          manifest.postprocessing.command,
+          postArgs,
+          cwd,
+          manifest.execution.env,
+          manifest.execution.timeoutSec || 300,
+          runId,
+          manifest.id
+        );
+        finalExit = postResult.exitCode;
+      }
+
+      const artifacts = await loadPostprocessArtifacts(manifest, outputDir);
+      const durationMs = Date.now() - startedAt;
+
+      broadcastOutput({
+        type: 'log',
+        stream: 'system',
+        text: `=== [${manifest.name}] Finished with code ${finalExit} (${durationMs}ms) ===\n`,
+        runId,
+        appId: manifest.id,
+      });
+
+      const result: RunResult = {
+        runId,
+        appId: manifest.id,
+        status: finalExit === 0 && !runState.cancelled ? 'success' : 'error',
+        exitCode: finalExit,
+        durationMs,
+        outputDir,
+        artifacts,
+      };
+      broadcastOutput({
+        type: 'status',
+        runId,
+        appId: manifest.id,
+        result,
+      });
+    } catch (err) {
+      const durationMs = Date.now() - startedAt;
+      broadcastOutput({
+        type: 'log',
+        stream: 'stderr',
+        text: `\n[Runner Error] ${(err as Error).message}\n`,
+        runId,
+        appId: manifest.id,
+      });
+      broadcastOutput({
+        type: 'status',
+        runId,
+        appId: manifest.id,
+        result: {
+          runId,
+          appId: manifest.id,
+          status: 'error',
+          exitCode: 1,
+          durationMs,
+          outputDir: '',
+          artifacts: [],
+        },
+      });
+    } finally {
+      activeRuns.delete(runId);
     }
-
-    const artifacts = await loadPostprocessArtifacts(manifest, outputDir);
-    const durationMs = Date.now() - startedAt;
-
-    broadcastOutput({
-      type: 'log',
-      stream: 'system',
-      text: `=== [${manifest.name}] Finished with code ${finalExit} (${durationMs}ms) ===\n`,
-      runId,
-      appId: manifest.id,
-    });
-
-    const result: RunResult = {
-      runId,
-      appId: manifest.id,
-      status: finalExit === 0 ? 'success' : 'error',
-      exitCode: finalExit,
-      durationMs,
-      outputDir,
-      artifacts,
-    };
-    res.json(result);
-  } catch (err) {
-    const durationMs = Date.now() - startedAt;
-    broadcastOutput({
-      type: 'log',
-      stream: 'stderr',
-      text: `\n[Runner Error] ${(err as Error).message}\n`,
-      runId,
-      appId: req.params.id,
-    });
-    res.status(500).json({
-      runId,
-      appId: req.params.id,
-      status: 'error',
-      exitCode: 1,
-      durationMs,
-      outputDir: '',
-      artifacts: [],
-      error: (err as Error).message,
-    });
-  } finally {
-    activeRuns.delete(runId);
-  }
+  })();
 });
 
 // Serve built frontend in production / desktop mode

@@ -142,6 +142,10 @@ export function App() {
     loadApps();
   }, [loadApps]);
 
+  const appsRef = React.useRef<AppManifest[]>([]);
+  appsRef.current = apps;
+  const pendingPostprocessRef = React.useRef<Record<string, boolean>>({});
+
   useEffect(() => {
     let disposed = false;
     let ws: WebSocket | null = null;
@@ -156,6 +160,23 @@ export function App() {
           const msg = JSON.parse(evt.data);
           if (msg.channel === 'output' && msg.type === 'log') {
             setLogs((prev) => [...prev.slice(-800), { stream: msg.stream || 'stdout', text: msg.text || '' }]);
+          } else if (msg.channel === 'output' && msg.type === 'status' && msg.result) {
+            const result = msg.result as RunResult;
+            setResultsByApp((prev) => ({ ...prev, [result.appId]: result }));
+            setRunningAppId((curr) => (curr === result.appId ? null : curr));
+            const shouldOpenResults = pendingPostprocessRef.current[result.runId];
+            delete pendingPostprocessRef.current[result.runId];
+            if (shouldOpenResults && result.artifacts && result.artifacts.length > 0) {
+              const target = appsRef.current.find((a) => a.id === result.appId);
+              if (target) {
+                openTab({
+                  id: `results:${target.id}`,
+                  kind: 'results',
+                  title: 'Results',
+                  appId: target.id,
+                });
+              }
+            }
           }
         } catch {
           // ignore
@@ -330,12 +351,15 @@ export function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ params: flat, byPlugin, runPostprocess }),
       });
-      const result = (await res.json()) as RunResult;
-      setResultsByApp((prev) => ({ ...prev, [appId]: result }));
-      if (runPostprocess && result.artifacts && result.artifacts.length > 0) {
-        handleSelectResults(targetApp);
+      if (!res.ok) {
+        setRunningAppId(null);
+        return;
       }
-    } finally {
+      const data = (await res.json()) as { runId?: string };
+      if (data.runId) {
+        pendingPostprocessRef.current[data.runId] = runPostprocess;
+      }
+    } catch {
       setRunningAppId(null);
     }
   };

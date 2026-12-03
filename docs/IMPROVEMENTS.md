@@ -22,7 +22,7 @@ This document tracks identified bugs, imperfections, and future improvement idea
 
 ### Execution & Run Management
 - [x] **Stop / Cancel Running Job**: Track active runs on the server (`POST /api/apps/:id/cancel`) and show a **Stop** button in `PluginPanel.tsx` while running.
-- [ ] **Async Run Lifecycle (202 Accepted)**: Return `{ runId }` immediately from `POST /api/apps/:id/run` and stream completion/artifacts over WebSocket.
+- [x] **Async Run Lifecycle (202 Accepted)**: Return `{ runId }` immediately from `POST /api/apps/:id/run` and stream completion/artifacts over WebSocket.
 - [x] **Run History Browser**: Add `GET /api/apps/:id/runs` and `GET /api/apps/:id/runs/:runId` to list and load past runs from `.runs/` in `ResultsPanel.tsx` (side-by-side comparison still pending).
 
 ### UI Controls & Manifest Editor
