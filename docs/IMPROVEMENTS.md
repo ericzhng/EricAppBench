@@ -12,6 +12,7 @@ This document tracks identified bugs, imperfections, and future improvement idea
 - [x] **Windows process-tree cleanup on timeout**: Kill the full process tree (`taskkill /pid <pid> /T /F` on Windows, process group kill on POSIX) when `timeoutSec` expires so child processes (Python/C++/MATLAB) are not orphaned.
 - [x] **Path boundary & conflict checks**: Validate that `knowledge.file`, `execution.workingDir`, and `postprocessing.outputs[].file` stay within `appDir` / `outputDir`, and return `409 Conflict` in `POST /api/apps` if an app ID already exists.
 - [x] **Output WebSocket reconnect & knowledge cache invalidation**: Automatically reconnect the `/ws?channel=output` WebSocket if the backend restarts, and invalidate `knowledgeCache` on refresh or manifest save.
+- [x] **App-scoped workspace tabs & simplified chrome**: Remove unused titlebar run controls and left-panel buttons (`Hub Guide`, `Add New App`, `Terminal`, `Refresh`), and add an app switcher bar so each app's inner tabs are isolated and preserved when switching.
 - [ ] **Markdown HTML sanitization**: Sanitize `marked.parse(...)` output before rendering via `dangerouslySetInnerHTML`.
 - [ ] **Shell argument quoting**: Avoid `shell: true` injection/quoting issues when interpolating `{{params.<key>}}` or paths with spaces.
 
