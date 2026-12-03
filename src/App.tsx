@@ -1,17 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Play,
-  FastForward,
-  Terminal as TerminalIcon,
-  FolderTree,
-  BookOpen,
-  PlusSquare,
-  X,
-  Sliders,
-  BarChart3,
-  FileCode2,
-  Cpu,
-} from 'lucide-react';
+import { X, Sliders, BarChart3, FileCode2, BookOpen } from 'lucide-react';
 import type { AppManifest, RunResult } from './types/appbench';
 import { SidebarTree, type TabKind } from './components/SidebarTree';
 import { PluginPanel } from './components/PluginPanel';
@@ -20,6 +8,8 @@ import { ManifestEditorPanel } from './components/ManifestEditorPanel';
 import { ResultsPanel } from './components/ResultsPanel';
 import { BottomPanel, type LogEntry } from './components/BottomPanel';
 import { AddAppModal } from './components/AddAppModal';
+import { SettingsModal, type PanelDockPosition } from './components/SettingsModal';
+import { applyThemeToDocument, resolveTheme, type ThemeSetting } from './themes';
 
 interface EditorTab {
   id: string;
@@ -51,17 +41,48 @@ export function App() {
   const [tabs, setTabs] = useState<EditorTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
 
-  // paramsState[appId][pluginId][controlId] = value
   const [paramsState, setParamsState] = useState<Record<string, Record<string, Record<string, unknown>>>>({});
   const [knowledgeCache, setKnowledgeCache] = useState<Record<string, { title: string; content: string }>>({});
   const [resultsByApp, setResultsByApp] = useState<Record<string, RunResult>>({});
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [bottomVisible, setBottomVisible] = useState(true);
-  const [bottomTab, setBottomTab] = useState<'output' | 'terminal'>('output');
+  const [bottomTab, setBottomTab] = useState<'output' | 'terminal'>('terminal');
+  const [dockPosition, setDockPosition] = useState<PanelDockPosition>(() => {
+    return (localStorage.getItem('appbench.dockPosition') as PanelDockPosition) || 'bottom';
+  });
+
+  const [themeSetting, setThemeSetting] = useState<ThemeSetting>(() => {
+    return (localStorage.getItem('appbench.theme') as ThemeSetting) || 'system';
+  });
+  const [osPrefersDark, setOsPrefersDark] = useState<boolean>(() =>
+    window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : true
+  );
+
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [runningAppId, setRunningAppId] = useState<string | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Listen to OS color scheme changes
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = (e: MediaQueryListEvent) => setOsPrefersDark(e.matches);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, []);
+
+  const resolvedTheme = useMemo(() => resolveTheme(themeSetting, osPrefersDark), [themeSetting, osPrefersDark]);
+
+  useEffect(() => {
+    applyThemeToDocument(resolvedTheme);
+    localStorage.setItem('appbench.theme', themeSetting);
+  }, [resolvedTheme, themeSetting]);
+
+  useEffect(() => {
+    localStorage.setItem('appbench.dockPosition', dockPosition);
+  }, [dockPosition]);
 
   const loadApps = useCallback(async () => {
     const res = await fetch('/api/apps');
@@ -307,12 +328,26 @@ export function App() {
     }
   };
 
+  const panelNode = (
+    <BottomPanel
+      visible={bottomVisible}
+      activeTab={bottomTab}
+      onTabChange={setBottomTab}
+      onClose={() => setBottomVisible(false)}
+      logs={logs}
+      onClearLogs={() => setLogs([])}
+      dockPosition={dockPosition}
+      onChangeDockPosition={setDockPosition}
+      theme={resolvedTheme}
+    />
+  );
+
   return (
     <div className="vscode-shell">
       {/* Top Title / Run Toolbar */}
       <header className="titlebar">
         <div className="titlebar-left">
-          <Cpu size={17} color="#4fc1ff" />
+          <i className="codicon codicon-rocket" style={{ color: 'var(--accent)', fontSize: 16 }} />
           <span>AppBench</span>
           <span className="titlebar-badge">Engineering &amp; Analysis Hub</span>
         </div>
@@ -321,7 +356,7 @@ export function App() {
           {apps.length > 0 && (
             <select
               className="input-base"
-              style={{ width: 200, padding: '3px 8px', fontSize: 12 }}
+              style={{ width: 210, padding: '3px 8px', fontSize: 12 }}
               value={activeApp?.id || ''}
               onChange={(e) => setActiveAppId(e.target.value)}
             >
@@ -339,7 +374,7 @@ export function App() {
             onClick={() => activeApp && handleRunApp(activeApp.id, false)}
             title="Run analysis only"
           >
-            <Play size={13} />
+            <i className="codicon codicon-play" />
             Run Analysis
           </button>
 
@@ -349,7 +384,7 @@ export function App() {
             onClick={() => activeApp && handleRunApp(activeApp.id, true)}
             title="Run analysis followed by postprocessing"
           >
-            <FastForward size={13} />
+            <i className="codicon codicon-run-all" />
             {runningAppId ? 'Running...' : 'Run & Postprocess'}
           </button>
         </div>
@@ -358,33 +393,45 @@ export function App() {
       {/* Main VS Code Workbench */}
       <div className="workbench-body">
         <nav className="activity-bar">
-          <button
-            className={`activity-btn ${sidebarOpen ? 'active' : ''}`}
-            title="Toggle Tools Explorer"
-            onClick={() => setSidebarOpen((v) => !v)}
-          >
-            <FolderTree size={20} />
-          </button>
-          <button className="activity-btn" title="Hub Guide: Adding Tools" onClick={handleOpenHubGuide}>
-            <BookOpen size={20} />
-          </button>
-          <button className="activity-btn" title="Add New Tool / App" onClick={() => setAddModalOpen(true)}>
-            <PlusSquare size={20} />
-          </button>
-          <button
-            className={`activity-btn ${bottomVisible && bottomTab === 'terminal' ? 'active' : ''}`}
-            title="Toggle Terminal"
-            onClick={() => {
-              if (bottomVisible && bottomTab === 'terminal') {
-                setBottomVisible(false);
-              } else {
-                setBottomVisible(true);
-                setBottomTab('terminal');
-              }
-            }}
-          >
-            <TerminalIcon size={20} />
-          </button>
+          <div className="activity-group">
+            <button
+              className={`activity-btn ${sidebarOpen ? 'active' : ''}`}
+              title="Toggle Tools Explorer"
+              onClick={() => setSidebarOpen((v) => !v)}
+            >
+              <i className="codicon codicon-files" />
+            </button>
+            <button className="activity-btn" title="Hub Guide: Adding Tools" onClick={handleOpenHubGuide}>
+              <i className="codicon codicon-book" />
+            </button>
+            <button className="activity-btn" title="Add New Tool / App" onClick={() => setAddModalOpen(true)}>
+              <i className="codicon codicon-new-folder" />
+            </button>
+            <button
+              className={`activity-btn ${bottomVisible && bottomTab === 'terminal' ? 'active' : ''}`}
+              title="Toggle Terminal"
+              onClick={() => {
+                if (bottomVisible && bottomTab === 'terminal') {
+                  setBottomVisible(false);
+                } else {
+                  setBottomVisible(true);
+                  setBottomTab('terminal');
+                }
+              }}
+            >
+              <i className="codicon codicon-terminal" />
+            </button>
+          </div>
+
+          <div className="activity-group">
+            <button
+              className="activity-btn"
+              title="Settings & Color Theme"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <i className="codicon codicon-settings-gear" />
+            </button>
+          </div>
         </nav>
 
         {sidebarOpen && (
@@ -401,128 +448,153 @@ export function App() {
           />
         )}
 
-        <main className="main-column">
-          {/* Middle Editor Tabs */}
-          <div className="tabs-bar">
-            {tabs.map((tab) => (
-              <div
-                key={tab.id}
-                className={`editor-tab ${activeTabId === tab.id ? 'active' : ''}`}
-                onClick={() => {
-                  setActiveTabId(tab.id);
-                  if (tab.appId) setActiveAppId(tab.appId);
-                }}
-              >
-                {renderTabIcon(tab.kind)}
-                <span>{tab.title}</span>
-                <button className="tab-close" onClick={(e) => closeTab(tab.id, e)}>
-                  <X size={12} />
-                </button>
-              </div>
-            ))}
-          </div>
+        <div className="main-area-wrapper">
+          {dockPosition === 'left' && panelNode}
 
-          {/* Middle Active Panel */}
-          <div className="editor-content">
-            {!activeTab && (
-              <div style={{ maxWidth: 680, marginTop: 32 }}>
-                <h1 style={{ color: '#ffffff', marginBottom: 8 }}>Welcome to AppBench</h1>
-                <p style={{ color: '#8b949e', lineHeight: 1.6 }}>
-                  Select a tool or plugin from the left Explorer tree to configure parameters, read its Knowledge Page,
-                  customize UI controls in <code>appbench.json</code>, or run analysis and postprocessing.
-                </p>
-                <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
-                  <button className="btn btn-primary" onClick={handleOpenHubGuide}>
-                    <BookOpen size={14} /> Read Adding Tools Guide
-                  </button>
-                  <button className="btn" onClick={() => setAddModalOpen(true)}>
-                    <PlusSquare size={14} /> Add New Tool / App
+          <main className="main-column">
+            {/* Middle Editor Tabs */}
+            <div className="tabs-bar">
+              {tabs.map((tab) => (
+                <div
+                  key={tab.id}
+                  className={`editor-tab ${activeTabId === tab.id ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveTabId(tab.id);
+                    if (tab.appId) setActiveAppId(tab.appId);
+                  }}
+                >
+                  {renderTabIcon(tab.kind)}
+                  <span>{tab.title}</span>
+                  <button className="tab-close" onClick={(e) => closeTab(tab.id, e)}>
+                    <X size={12} />
                   </button>
                 </div>
-              </div>
-            )}
+              ))}
+            </div>
 
-            {activeTab?.kind === 'hub-guide' && (
-              <KnowledgePanel
-                title={knowledgeCache['__hub__']?.title || 'Hub Guide: Adding Tools & Custom Controls'}
-                subtitle="AppBench Documentation"
-                markdown={knowledgeCache['__hub__']?.content || 'Loading documentation...'}
-              />
-            )}
+            {/* Middle Active Panel */}
+            <div className="editor-content">
+              {!activeTab && (
+                <div style={{ maxWidth: 680, marginTop: 32 }}>
+                  <h1 style={{ color: 'var(--text-bright)', marginBottom: 8 }}>Welcome to AppBench</h1>
+                  <p style={{ color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                    Select a tool or plugin from the left Explorer tree to configure parameters, read its Knowledge Page,
+                    customize UI controls in <code>appbench.json</code>, or run analysis and postprocessing.
+                  </p>
+                  <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
+                    <button className="btn btn-primary" onClick={handleOpenHubGuide}>
+                      <i className="codicon codicon-book" /> Read Adding Tools Guide
+                    </button>
+                    <button className="btn" onClick={() => setAddModalOpen(true)}>
+                      <i className="codicon codicon-add" /> Add New Tool / App
+                    </button>
+                  </div>
+                </div>
+              )}
 
-            {activeTab?.kind === 'knowledge' && activeTab.appId && (() => {
-              const app = apps.find((a) => a.id === activeTab.appId);
-              const kb = knowledgeCache[activeTab.appId];
-              return (
+              {activeTab?.kind === 'hub-guide' && (
                 <KnowledgePanel
-                  title={kb?.title || `${app?.name || activeTab.appId} Knowledge`}
-                  subtitle={`${app?.name || ''} · Knowledge Page`}
-                  markdown={kb?.content || 'Loading...'}
+                  title={knowledgeCache['__hub__']?.title || 'Hub Guide: Adding Tools & Custom Controls'}
+                  subtitle="AppBench Documentation"
+                  markdown={knowledgeCache['__hub__']?.content || 'Loading documentation...'}
                 />
-              );
-            })()}
+              )}
 
-            {activeTab?.kind === 'plugin' && activeTab.appId && activeTab.pluginId && (() => {
-              const app = apps.find((a) => a.id === activeTab.appId);
-              const plugin = app?.plugins.find((p) => p.id === activeTab.pluginId);
-              if (!app || !plugin) return <div>Plugin not found.</div>;
-              return (
-                <PluginPanel
-                  app={app}
-                  plugin={plugin}
-                  values={paramsState[app.id]?.[plugin.id] || {}}
-                  onChange={(ctrlId, val) => handleParamChange(app.id, plugin.id, ctrlId, val)}
-                  onResetPlugin={() => handleResetPlugin(app, plugin.id)}
-                  onRunApp={() => handleRunApp(app.id, true)}
-                  isRunning={runningAppId === app.id}
-                />
-              );
-            })()}
+              {activeTab?.kind === 'knowledge' && activeTab.appId && (() => {
+                const app = apps.find((a) => a.id === activeTab.appId);
+                const kb = knowledgeCache[activeTab.appId];
+                return (
+                  <KnowledgePanel
+                    title={kb?.title || `${app?.name || activeTab.appId} Knowledge`}
+                    subtitle={`${app?.name || ''} · Knowledge Page`}
+                    markdown={kb?.content || 'Loading...'}
+                  />
+                );
+              })()}
 
-            {activeTab?.kind === 'manifest' && activeTab.appId && (() => {
-              const app = apps.find((a) => a.id === activeTab.appId);
-              if (!app) return <div>App not found.</div>;
-              return <ManifestEditorPanel app={app} onSave={(u) => handleSaveManifest(app.id, u)} />;
-            })()}
+              {activeTab?.kind === 'plugin' && activeTab.appId && activeTab.pluginId && (() => {
+                const app = apps.find((a) => a.id === activeTab.appId);
+                const plugin = app?.plugins.find((p) => p.id === activeTab.pluginId);
+                if (!app || !plugin) return <div>Plugin not found.</div>;
+                return (
+                  <PluginPanel
+                    app={app}
+                    plugin={plugin}
+                    values={paramsState[app.id]?.[plugin.id] || {}}
+                    onChange={(ctrlId, val) => handleParamChange(app.id, plugin.id, ctrlId, val)}
+                    onResetPlugin={() => handleResetPlugin(app, plugin.id)}
+                    onRunApp={() => handleRunApp(app.id, true)}
+                    isRunning={runningAppId === app.id}
+                  />
+                );
+              })()}
 
-            {activeTab?.kind === 'results' && activeTab.appId && (() => {
-              const app = apps.find((a) => a.id === activeTab.appId);
-              if (!app) return <div>App not found.</div>;
-              return <ResultsPanel app={app} result={resultsByApp[app.id] || null} />;
-            })()}
-          </div>
+              {activeTab?.kind === 'manifest' && activeTab.appId && (() => {
+                const app = apps.find((a) => a.id === activeTab.appId);
+                if (!app) return <div>App not found.</div>;
+                return <ManifestEditorPanel app={app} onSave={(u) => handleSaveManifest(app.id, u)} />;
+              })()}
 
-          <BottomPanel
-            visible={bottomVisible}
-            activeTab={bottomTab}
-            onTabChange={setBottomTab}
-            onClose={() => setBottomVisible(false)}
-            logs={logs}
-            onClearLogs={() => setLogs([])}
-          />
-        </main>
+              {activeTab?.kind === 'results' && activeTab.appId && (() => {
+                const app = apps.find((a) => a.id === activeTab.appId);
+                if (!app) return <div>App not found.</div>;
+                return <ResultsPanel app={app} result={resultsByApp[app.id] || null} />;
+              })()}
+            </div>
+
+            {dockPosition === 'bottom' && panelNode}
+          </main>
+
+          {dockPosition === 'right' && panelNode}
+        </div>
       </div>
 
       {/* Bottom VS Code Status Bar */}
       <footer className="statusbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <span>AppBench Hub</span>
-          {activeApp && <span>Active: {activeApp.name}</span>}
-          {runningAppId && <span>Running {runningAppId}...</span>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, height: '100%' }}>
+          <span className="statusbar-item">
+            <i className="codicon codicon-remote" /> AppBench Hub
+          </span>
+          {activeApp && <span className="statusbar-item">Active: {activeApp.name}</span>}
+          {runningAppId && (
+            <span className="statusbar-item">
+              <i className="codicon codicon-sync codicon-modifier-spin" /> Running {runningAppId}...
+            </span>
+          )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: '100%' }}>
           <span
-            style={{ cursor: 'pointer' }}
-            onClick={() => {
-              setBottomVisible((v) => !v);
-            }}
+            className="statusbar-item"
+            title="Change Color Theme"
+            onClick={() => setSettingsOpen(true)}
           >
-            {bottomVisible ? 'Hide Panel' : 'Show Output / Terminal'}
+            <i className="codicon codicon-color-mode" />
+            {themeSetting === 'system' ? `Auto (${resolvedTheme.label.split(' (')[0]})` : resolvedTheme.label}
+          </span>
+          <span
+            className="statusbar-item"
+            title="Toggle Output / Terminal Panel"
+            onClick={() => setBottomVisible((v) => !v)}
+          >
+            <i className="codicon codicon-terminal" />
+            {bottomVisible ? 'Hide Panel' : 'Show Panel'}
           </span>
         </div>
       </footer>
 
       <AddAppModal open={addModalOpen} onClose={() => setAddModalOpen(false)} onCreate={handleCreateApp} />
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        themeSetting={themeSetting}
+        onChangeTheme={setThemeSetting}
+        osPrefersDark={osPrefersDark}
+        dockPosition={dockPosition}
+        onChangeDockPosition={(pos) => {
+          setDockPosition(pos);
+          setBottomVisible(true);
+        }}
+      />
     </div>
   );
 }
