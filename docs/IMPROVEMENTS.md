@@ -32,5 +32,5 @@ This document tracks identified bugs, imperfections, and future improvement idea
 - [ ] **Live JSON Schema Validation**: Validate `appbench.json` edits in `ManifestEditorPanel.tsx` against `schemas/appbench.schema.json` (e.g., via `ajv`) before saving.
 
 ### Visualization & Terminal
-- [ ] **Interactive Charts & Export**: Add hover crosshairs/tooltips, zoom/pan, and **Export CSV / PNG** buttons to `ResultsPanel.tsx`.
+- [x] **Interactive Charts & Export**: Add hover crosshairs/readouts on `SvgChart` and **Export CSV** buttons on chart and table cards in `ResultsPanel.tsx` (zoom/pan & PNG export still pending).
 - [ ] **Native PTY Terminal (`node-pty`)**: Replace the line-buffered stdio pipe in `server/index.ts` and `BottomPanel.tsx` with `node-pty` and forward `FitAddon` resize events (`cols`, `rows`) for full interactive CLI support.

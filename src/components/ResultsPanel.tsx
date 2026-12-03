@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Download } from 'lucide-react';
 import { renderSafeMarkdown } from '../utils/markdown';
 import type {
   AppManifest,
@@ -31,7 +32,37 @@ function formatTick(val: number, span: number): string {
   return val.toFixed(1);
 }
 
+function downloadCsv(filename: string, rows: (string | number | boolean)[][]) {
+  const escapeCell = (val: string | number | boolean) => {
+    const s = String(val ?? '');
+    return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  };
+  const csv = rows.map((r) => r.map(escapeCell).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function findNearestPoint(points: { x: number; y: number }[], targetX: number): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null;
+  let bestDist = Infinity;
+  for (const p of points) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    const d = Math.abs(p.x - targetX);
+    if (d < bestDist) {
+      bestDist = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
 const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
+  const [hoverDataX, setHoverDataX] = useState<number | null>(null);
   const width = 760;
   const height = 280;
   const pad = { top: 20, right: 24, bottom: 42, left: 64 };
@@ -62,13 +93,47 @@ const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
 
   const mapX = (x: number) => pad.left + ((x - minX) / spanX) * (width - pad.left - pad.right);
   const mapY = (y: number) => height - pad.bottom - ((y - minY) / spanY) * (height - pad.top - pad.bottom);
+  const plotWidth = width - pad.left - pad.right;
 
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => minY + t * spanY);
   const xTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => minX + t * spanX);
 
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const svgX = ((e.clientX - rect.left) / rect.width) * width;
+    if (svgX < pad.left || svgX > width - pad.right) {
+      setHoverDataX(null);
+      return;
+    }
+    const dataX = minX + ((svgX - pad.left) / plotWidth) * spanX;
+    setHoverDataX(dataX);
+  };
+
+  const hoveredPoints =
+    hoverDataX === null
+      ? []
+      : data.series.map((s, sIdx) => ({
+          name: s.name,
+          color: s.color || DEFAULT_COLORS[sIdx % DEFAULT_COLORS.length],
+          point: findNearestPoint(s.points, hoverDataX),
+        }));
+
   return (
     <div>
-      <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', maxWidth: 820, background: 'var(--bg-panel)', borderRadius: 4, border: '1px solid var(--border-color)' }}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setHoverDataX(null)}
+        style={{
+          width: '100%',
+          maxWidth: 820,
+          background: 'var(--bg-panel)',
+          borderRadius: 4,
+          border: '1px solid var(--border-color)',
+          cursor: 'crosshair',
+        }}
+      >
         {yTicks.map((yv, idx) => {
           const py = mapY(yv);
           return (
@@ -101,6 +166,33 @@ const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
           return <path key={series.name} d={d} fill="none" stroke={color} strokeWidth={2} />;
         })}
 
+        {hoverDataX !== null && (
+          <g>
+            <line
+              x1={mapX(hoverDataX)}
+              y1={pad.top}
+              x2={mapX(hoverDataX)}
+              y2={height - pad.bottom}
+              stroke="var(--text-muted)"
+              strokeDasharray="4,3"
+              strokeWidth={1}
+            />
+            {hoveredPoints.map((hp) =>
+              hp.point ? (
+                <circle
+                  key={hp.name}
+                  cx={mapX(hp.point.x)}
+                  cy={mapY(hp.point.y)}
+                  r={4}
+                  fill={hp.color}
+                  stroke="var(--bg-panel)"
+                  strokeWidth={1.5}
+                />
+              ) : null
+            )}
+          </g>
+        )}
+
         {data.xLabel && (
           <text x={(width + pad.left - pad.right) / 2} y={height - 6} fill="var(--text-primary)" fontSize="11" textAnchor="middle">
             {data.xLabel}
@@ -120,20 +212,36 @@ const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
         )}
       </svg>
 
-      <div style={{ display: 'flex', gap: 16, marginTop: 8, flexWrap: 'wrap' }}>
-        {data.series.map((s, idx) => (
-          <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-            <span
-              style={{
-                width: 12,
-                height: 3,
-                background: s.color || DEFAULT_COLORS[idx % DEFAULT_COLORS.length],
-                display: 'inline-block',
-              }}
-            />
-            <span>{s.name}</span>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, flexWrap: 'wrap', gap: 12 }}>
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          {data.series.map((s, idx) => (
+            <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <span
+                style={{
+                  width: 12,
+                  height: 3,
+                  background: s.color || DEFAULT_COLORS[idx % DEFAULT_COLORS.length],
+                  display: 'inline-block',
+                }}
+              />
+              <span>{s.name}</span>
+            </div>
+          ))}
+        </div>
+
+        {hoverDataX !== null && hoveredPoints.some((h) => h.point) && (
+          <div style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <span>x={formatTick(hoverDataX, spanX)}</span>
+            {hoveredPoints.map(
+              (hp) =>
+                hp.point && (
+                  <span key={hp.name} style={{ color: hp.color }}>
+                    {hp.name}: {formatTick(hp.point.y, spanY)}
+                  </span>
+                )
+            )}
           </div>
-        ))}
+        )}
       </div>
     </div>
   );
@@ -151,9 +259,34 @@ const renderArtifact = (art: LoadedArtifact, idx: number) => {
         marginBottom: 18,
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
         <h3 style={{ margin: 0, fontSize: 14.5, color: 'var(--text-bright)' }}>{art.title}</h3>
-        <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>{art.file}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {(art.type === 'table' || art.type === 'chart') && (
+            <button
+              className="btn"
+              style={{ padding: '3px 8px', fontSize: 11 }}
+              title="Export data as CSV"
+              onClick={() => {
+                const baseName = art.file.replace(/\.[^.]+$/, '') || 'export';
+                if (art.type === 'table') {
+                  const tbl = art.data as TableArtifactData;
+                  downloadCsv(`${baseName}.csv`, [tbl.columns, ...tbl.rows]);
+                } else {
+                  const chart = art.data as ChartArtifactData;
+                  const rows: (string | number)[][] = [['series', 'x', 'y']];
+                  for (const s of chart.series) {
+                    for (const p of s.points) rows.push([s.name, p.x, p.y]);
+                  }
+                  downloadCsv(`${baseName}.csv`, rows);
+                }
+              }}
+            >
+              <Download size={12} /> CSV
+            </button>
+          )}
+          <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>{art.file}</span>
+        </div>
       </div>
 
       {art.type === 'chart' && <SvgChart data={art.data as ChartArtifactData} />}
