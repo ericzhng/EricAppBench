@@ -96,8 +96,8 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({ open, onClose, onCreat
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-        <h3 style={{ margin: '0 0 6px', color: '#ffffff' }}>Add New Tool / App to Hub</h3>
-        <p style={{ margin: '0 0 14px', fontSize: 12, color: '#8b949e' }}>
+        <h3 style={{ margin: '0 0 6px', color: 'var(--text-bright)' }}>Add New Tool / App to Hub</h3>
+        <p style={{ margin: '0 0 14px', fontSize: 12, color: 'var(--text-muted)' }}>
           Creates <code>apps/&lt;id&gt;/appbench.json</code> and registers it in the left tree.
         </p>
 
@@ -134,7 +134,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({ open, onClose, onCreat
             <input className="input-base" value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
 
-          {error && <div style={{ color: '#f14c4c', fontSize: 12 }}>{error}</div>}
+          {error && <div style={{ color: 'var(--error)', fontSize: 12 }}>{error}</div>}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
             <button type="button" className="btn" onClick={onClose}>

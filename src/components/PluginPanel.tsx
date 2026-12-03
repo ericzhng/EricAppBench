@@ -25,7 +25,7 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
     if (ctrl.type === 'section') {
       return (
         <div key={ctrl.id} className="control-section-divider">
-          <div style={{ fontWeight: 600, fontSize: 13.5, color: '#ffffff' }}>{ctrl.label}</div>
+          <div style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--text-bright)' }}>{ctrl.label}</div>
           {ctrl.description && <div className="control-help">{ctrl.description}</div>}
         </div>
       );
@@ -91,7 +91,7 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
             <input
               id={`ctrl-${plugin.id}-${ctrl.id}`}
               type="range"
-              style={{ flex: 1, accentColor: '#007acc' }}
+              style={{ flex: 1, accentColor: 'var(--accent)' }}
               value={Number(rawVal)}
               min={ctrl.min ?? 0}
               max={ctrl.max ?? 100}
@@ -129,7 +129,7 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
               type="checkbox"
               checked={Boolean(rawVal)}
               onChange={(e) => onChange(ctrl.id, e.target.checked)}
-              style={{ accentColor: '#007acc', width: 15, height: 15 }}
+              style={{ accentColor: 'var(--accent)', width: 15, height: 15 }}
             />
             <span style={{ fontSize: 12.5 }}>{Boolean(rawVal) ? 'Enabled' : 'Disabled'}</span>
           </label>
@@ -157,7 +157,7 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
     <div>
       <div className="panel-header">
         <div>
-          <div style={{ fontSize: 11, color: '#4fc1ff', textTransform: 'uppercase', letterSpacing: 0.6 }}>
+          <div style={{ fontSize: 11, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: 0.6 }}>
             {app.name} &rsaquo; Plugin Panel
           </div>
           <h2 className="panel-title">{plugin.name}</h2>

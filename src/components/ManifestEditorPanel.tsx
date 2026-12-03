@@ -71,7 +71,7 @@ export const ManifestEditorPanel: React.FC<ManifestEditorPanelProps> = ({ app, o
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <div className="panel-header">
         <div>
-          <div style={{ fontSize: 11, color: '#ce9178', textTransform: 'uppercase', letterSpacing: 0.6 }}>
+          <div style={{ fontSize: 11, color: 'var(--code-fg)', textTransform: 'uppercase', letterSpacing: 0.6 }}>
             {app.name} &rsaquo; Configuration Rule (appbench.json)
           </div>
           <h2 className="panel-title">Manifest &amp; Custom UI Controls Editor</h2>
@@ -86,7 +86,7 @@ export const ManifestEditorPanel: React.FC<ManifestEditorPanelProps> = ({ app, o
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10, alignItems: 'center' }}>
-        <span style={{ fontSize: 11.5, color: '#8b949e', marginRight: 4 }}>Quick Add Control to 1st Plugin:</span>
+        <span style={{ fontSize: 11.5, color: 'var(--text-muted)', marginRight: 4 }}>Quick Add Control to 1st Plugin:</span>
         {(['number', 'slider', 'select', 'checkbox', 'text', 'color', 'section'] as ControlType[]).map((t) => (
           <button key={t} className="btn" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => handleInsertControl(t)}>
             <PlusCircle size={12} /> {t}
@@ -97,9 +97,9 @@ export const ManifestEditorPanel: React.FC<ManifestEditorPanelProps> = ({ app, o
       {error && (
         <div
           style={{
-            background: 'rgba(241, 76, 76, 0.15)',
-            border: '1px solid #f14c4c',
-            color: '#f99',
+            background: 'rgba(241, 76, 76, 0.12)',
+            border: '1px solid var(--error)',
+            color: 'var(--error)',
             padding: '8px 12px',
             borderRadius: 4,
             marginBottom: 10,
@@ -119,7 +119,7 @@ export const ManifestEditorPanel: React.FC<ManifestEditorPanelProps> = ({ app, o
           fontSize: 12.5,
           lineHeight: 1.5,
           resize: 'none',
-          background: '#181818',
+          background: 'var(--bg-panel)',
         }}
         value={text}
         onChange={(e) => setText(e.target.value)}

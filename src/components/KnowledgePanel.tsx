@@ -17,7 +17,7 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({ title, subtitle,
       <div className="panel-header">
         <div>
           {subtitle && (
-            <div style={{ fontSize: 11, color: '#dcdcaa', textTransform: 'uppercase', letterSpacing: 0.6 }}>
+            <div style={{ fontSize: 11, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: 0.6 }}>
               {subtitle}
             </div>
           )}
