@@ -6,12 +6,12 @@ This document tracks identified bugs, imperfections, and future improvement idea
 
 ## High-Impact Bugs & Imperfections
 
-- [ ] **Theme CSS variables in components**: Replace hardcoded dark-mode hex colors (`#ffffff`, `#181818`, `#252526`, `#1e1e1e`, `#3c3c3c`, `#cccccc`) in `ResultsPanel.tsx`, `ManifestEditorPanel.tsx`, `PluginPanel.tsx`, `AddAppModal.tsx`, `KnowledgePanel.tsx`, and `index.html` with theme CSS variables so Light Modern and Light+ render cleanly.
-- [ ] **Number input clearing behavior**: Allow clearing `type="number"` inputs in `PluginPanel.tsx` without forcing `0` on every keystroke.
-- [ ] **SVG Chart precision & large-array safety**: Format chart axis ticks dynamically based on data span (avoid `0.0` for small ranges) and avoid `Math.min(...xs)` / `Math.max(...xs)` stack overflow on large point arrays.
-- [ ] **Windows process-tree cleanup on timeout**: Kill the full process tree (`taskkill /pid <pid> /T /F` on Windows, process group kill on POSIX) when `timeoutSec` expires so child processes (Python/C++/MATLAB) are not orphaned.
-- [ ] **Path boundary & conflict checks**: Validate that `knowledge.file`, `execution.workingDir`, and `postprocessing.outputs[].file` stay within `appDir` / `outputDir`, and return `409 Conflict` in `POST /api/apps` if an app ID already exists.
-- [ ] **Output WebSocket reconnect & knowledge cache invalidation**: Automatically reconnect the `/ws?channel=output` WebSocket if the backend restarts, and invalidate `knowledgeCache` on refresh or manifest save.
+- [x] **Theme CSS variables in components**: Replace hardcoded dark-mode hex colors (`#ffffff`, `#181818`, `#252526`, `#1e1e1e`, `#3c3c3c`, `#cccccc`) in `ResultsPanel.tsx`, `ManifestEditorPanel.tsx`, `PluginPanel.tsx`, `AddAppModal.tsx`, `KnowledgePanel.tsx`, and `index.html` with theme CSS variables so Light Modern and Light+ render cleanly.
+- [x] **Number input clearing behavior**: Allow clearing `type="number"` inputs in `PluginPanel.tsx` without forcing `0` on every keystroke.
+- [x] **SVG Chart precision & large-array safety**: Format chart axis ticks dynamically based on data span (avoid `0.0` for small ranges) and avoid `Math.min(...xs)` / `Math.max(...xs)` stack overflow on large point arrays.
+- [x] **Windows process-tree cleanup on timeout**: Kill the full process tree (`taskkill /pid <pid> /T /F` on Windows, process group kill on POSIX) when `timeoutSec` expires so child processes (Python/C++/MATLAB) are not orphaned.
+- [x] **Path boundary & conflict checks**: Validate that `knowledge.file`, `execution.workingDir`, and `postprocessing.outputs[].file` stay within `appDir` / `outputDir`, and return `409 Conflict` in `POST /api/apps` if an app ID already exists.
+- [x] **Output WebSocket reconnect & knowledge cache invalidation**: Automatically reconnect the `/ws?channel=output` WebSocket if the backend restarts, and invalidate `knowledgeCache` on refresh or manifest save.
 - [ ] **Markdown HTML sanitization**: Sanitize `marked.parse(...)` output before rendering via `dangerouslySetInnerHTML`.
 - [ ] **Shell argument quoting**: Avoid `shell: true` injection/quoting issues when interpolating `{{params.<key>}}` or paths with spaces.
 

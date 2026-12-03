@@ -129,6 +129,15 @@ async function discoverApps(): Promise<AppManifest[]> {
   return manifests.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function resolveWithin(baseDir: string, targetPath: string): string {
+  const resolved = path.resolve(baseDir, targetPath);
+  const rel = path.relative(baseDir, resolved);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`Path escapes allowed directory: ${targetPath}`);
+  }
+  return resolved;
+}
+
 async function getAppManifest(appId: string): Promise<{ manifest: AppManifest; appDir: string }> {
   const safeId = path.basename(appId);
   const appDir = path.join(APPS_DIR, safeId);
@@ -181,11 +190,19 @@ function runCommandProcess(
     });
 
     const timer = setTimeout(() => {
-      child.kill();
+      if (child.pid) {
+        if (process.platform === 'win32') {
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+        } else {
+          child.kill('SIGKILL');
+        }
+      } else {
+        child.kill();
+      }
       broadcastOutput({
         type: 'log',
         stream: 'stderr',
-        text: `\n[Timeout after ${timeoutSec}s]\n`,
+        text: `\n[Timeout after ${timeoutSec}s — process terminated]\n`,
         runId,
         appId,
       });
@@ -219,8 +236,8 @@ async function loadPostprocessArtifacts(
   const artifacts: LoadedArtifact[] = [];
 
   for (const out of outputs) {
-    const filePath = path.join(outputDir, out.file);
     try {
+      const filePath = resolveWithin(outputDir, out.file);
       if (out.type === 'image') {
         const buf = await fs.readFile(filePath);
         const ext = path.extname(out.file).toLowerCase().replace('.', '') || 'png';
@@ -277,7 +294,8 @@ app.get('/api/apps/:id/knowledge', async (req, res) => {
     const { manifest, appDir } = await getAppManifest(req.params.id);
     let content = manifest.knowledge?.content || '';
     if (manifest.knowledge?.file) {
-      content = await fs.readFile(path.join(appDir, manifest.knowledge.file), 'utf-8');
+      const kbPath = resolveWithin(appDir, manifest.knowledge.file);
+      content = await fs.readFile(kbPath, 'utf-8');
     }
     res.json({
       title: manifest.knowledge?.title || `${manifest.name} Knowledge`,
@@ -293,8 +311,12 @@ app.put('/api/apps/:id/manifest', async (req, res) => {
     const safeId = path.basename(req.params.id);
     const appDir = path.join(APPS_DIR, safeId);
     const manifest = req.body as AppManifest;
-    if (!manifest || !manifest.id || !manifest.name || !manifest.execution) {
-      res.status(400).json({ error: 'Invalid appbench.json: id, name, and execution are required.' });
+    if (!manifest || !manifest.id || !manifest.name || !manifest.execution || !Array.isArray(manifest.plugins)) {
+      res.status(400).json({ error: 'Invalid appbench.json: id, name, plugins, and execution are required.' });
+      return;
+    }
+    if (manifest.id !== safeId) {
+      res.status(400).json({ error: `Manifest id "${manifest.id}" must match app folder "${safeId}".` });
       return;
     }
     await fs.writeFile(path.join(appDir, 'appbench.json'), JSON.stringify(manifest, null, 2), 'utf-8');
@@ -312,10 +334,18 @@ app.post('/api/apps', async (req, res) => {
       return;
     }
     const appDir = path.join(APPS_DIR, manifest.id);
+    const manifestPath = path.join(appDir, 'appbench.json');
+    try {
+      await fs.access(manifestPath);
+      res.status(409).json({ error: `App "${manifest.id}" already exists.` });
+      return;
+    } catch {
+      // Does not exist yet; proceed
+    }
     await fs.mkdir(appDir, { recursive: true });
-    await fs.writeFile(path.join(appDir, 'appbench.json'), JSON.stringify(manifest, null, 2), 'utf-8');
+    await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
     if (manifest.knowledge?.file) {
-      const kbPath = path.join(appDir, manifest.knowledge.file);
+      const kbPath = resolveWithin(appDir, manifest.knowledge.file);
       try {
         await fs.access(kbPath);
       } catch {
@@ -354,7 +384,7 @@ app.post('/api/apps/:id/run', async (req, res) => {
       'utf-8'
     );
 
-    const cwd = path.resolve(appDir, manifest.execution.workingDir || '.');
+    const cwd = resolveWithin(appDir, manifest.execution.workingDir || '.');
     const resolvedArgs = (manifest.execution.args || []).map((a) =>
       resolveTemplate(a, { configFile, outputDir, appDir, params })
     );
