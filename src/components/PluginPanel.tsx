@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { RotateCcw, Play, ChevronDown, ChevronRight } from 'lucide-react';
+import { RotateCcw, Play, Square, ChevronDown, ChevronRight } from 'lucide-react';
 import type { AppManifest, AppPlugin, UIControl } from '../types/appbench';
 
 interface PluginPanelProps {
@@ -9,6 +9,7 @@ interface PluginPanelProps {
   onChange: (controlId: string, value: unknown) => void;
   onResetPlugin: () => void;
   onRunApp: () => void;
+  onCancelApp: () => void;
   isRunning: boolean;
 }
 
@@ -19,6 +20,7 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
   onChange,
   onResetPlugin,
   onRunApp,
+  onCancelApp,
   isRunning,
 }) => {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -233,6 +235,17 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
             <Play size={13} />
             {isRunning ? 'Running...' : 'Run & Postprocess'}
           </button>
+          {isRunning && (
+            <button
+              className="btn"
+              onClick={onCancelApp}
+              style={{ borderColor: 'var(--error)', color: 'var(--error)' }}
+              title="Stop running process"
+            >
+              <Square size={12} />
+              Stop
+            </button>
+          )}
         </div>
       </div>
 

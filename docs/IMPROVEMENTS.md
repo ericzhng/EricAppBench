@@ -21,7 +21,8 @@ This document tracks identified bugs, imperfections, and future improvement idea
 ## Improvement Ideas
 
 ### Execution & Run Management
-- [ ] **Async Run Lifecycle + Cancel Button**: Return `{ runId }` immediately (`202 Accepted`) from `POST /api/apps/:id/run`, stream status/artifacts over WebSocket, and provide a **Stop / Cancel** button in the titlebar and `PluginPanel`.
+- [x] **Stop / Cancel Running Job**: Track active runs on the server (`POST /api/apps/:id/cancel`) and show a **Stop** button in `PluginPanel.tsx` while running.
+- [ ] **Async Run Lifecycle (202 Accepted)**: Return `{ runId }` immediately from `POST /api/apps/:id/run` and stream completion/artifacts over WebSocket.
 - [ ] **Run History & Comparison Browser**: Add `GET /api/apps/:id/runs` to list past runs from `.runs/`, inspect previous `params.json` and outputs, and compare two runs side-by-side in `ResultsPanel`.
 
 ### UI Controls & Manifest Editor

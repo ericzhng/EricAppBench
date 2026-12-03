@@ -340,6 +340,14 @@ export function App() {
     }
   };
 
+  const handleCancelApp = async (appId: string) => {
+    try {
+      await fetch(`/api/apps/${appId}/cancel`, { method: 'POST' });
+    } catch {
+      // ignore
+    }
+  };
+
   const handleSaveManifest = async (appId: string, updated: AppManifest) => {
     const res = await fetch(`/api/apps/${appId}/manifest`, {
       method: 'PUT',
@@ -526,6 +534,7 @@ export function App() {
                     onChange={(ctrlId, val) => handleParamChange(app.id, plugin.id, ctrlId, val)}
                     onResetPlugin={() => handleResetPlugin(app, plugin.id)}
                     onRunApp={() => handleRunApp(app.id, true)}
+                    onCancelApp={() => handleCancelApp(app.id)}
                     isRunning={runningAppId === app.id}
                   />
                 );

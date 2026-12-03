@@ -3,7 +3,7 @@ import cors from 'cors';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { AppManifest, LoadedArtifact, RunResult } from '../src/types/appbench.ts';
 
@@ -22,6 +22,19 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
 const outputClients = new Set<WebSocket>();
+const activeRuns = new Map<string, { appId: string; cancelled: boolean; kill: () => void }>();
+
+function killProcessTree(child: ChildProcess) {
+  if (child.pid) {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      child.kill('SIGKILL');
+    }
+  } else {
+    child.kill();
+  }
+}
 
 function broadcastOutput(payload: {
   type: 'log' | 'status' | 'clear';
@@ -190,16 +203,13 @@ function runCommandProcess(
       shell: useWinShell,
     });
 
+    const existingEntry = activeRuns.get(runId);
+    if (existingEntry) {
+      existingEntry.kill = () => killProcessTree(child);
+    }
+
     const timer = setTimeout(() => {
-      if (child.pid) {
-        if (process.platform === 'win32') {
-          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-        } else {
-          child.kill('SIGKILL');
-        }
-      } else {
-        child.kill();
-      }
+      killProcessTree(child);
       broadcastOutput({
         type: 'log',
         stream: 'stderr',
@@ -363,9 +373,31 @@ app.post('/api/apps', async (req, res) => {
   }
 });
 
+app.post('/api/apps/:id/cancel', (req, res) => {
+  const safeId = path.basename(req.params.id);
+  let cancelledAny = false;
+  for (const [runId, entry] of activeRuns.entries()) {
+    if (entry.appId === safeId && !entry.cancelled) {
+      entry.cancelled = true;
+      entry.kill();
+      cancelledAny = true;
+      broadcastOutput({
+        type: 'log',
+        stream: 'stderr',
+        text: `\n[Run ${runId} cancelled by user]\n`,
+        runId,
+        appId: safeId,
+      });
+    }
+  }
+  res.json({ ok: true, cancelled: cancelledAny });
+});
+
 app.post('/api/apps/:id/run', async (req, res) => {
   const startedAt = Date.now();
   const runId = `${req.params.id}-${Date.now()}`;
+  const runState = { appId: path.basename(req.params.id), cancelled: false, kill: () => {} };
+  activeRuns.set(runId, runState);
   try {
     const { manifest, appDir } = await getAppManifest(req.params.id);
     const { params = {}, byPlugin = {}, runPostprocess = true } = req.body as {
@@ -410,7 +442,7 @@ app.post('/api/apps/:id/run', async (req, res) => {
 
     let finalExit = execResult.exitCode;
 
-    if (finalExit === 0 && runPostprocess && manifest.postprocessing?.command) {
+    if (finalExit === 0 && !runState.cancelled && runPostprocess && manifest.postprocessing?.command) {
       broadcastOutput({
         type: 'log',
         stream: 'system',
@@ -473,6 +505,8 @@ app.post('/api/apps/:id/run', async (req, res) => {
       artifacts: [],
       error: (err as Error).message,
     });
+  } finally {
+    activeRuns.delete(runId);
   }
 });
 
