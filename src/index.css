@@ -326,6 +326,14 @@ html, body, #root {
   border-color: var(--border-color);
   box-shadow: inset 0 2px 0 var(--accent);
 }
+.app-switcher-tab.dragging,
+.editor-tab.dragging {
+  opacity: 0.45;
+}
+.app-switcher-tab.drag-over,
+.editor-tab.drag-over {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
 
 .app-switcher-lang {
   font-size: 10px;

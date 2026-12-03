@@ -70,6 +70,11 @@ export function App() {
   const [runningAppId, setRunningAppId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  const [dragAppId, setDragAppId] = useState<string | null>(null);
+  const [dragOverAppId, setDragOverAppId] = useState<string | null>(null);
+  const [dragTabId, setDragTabId] = useState<string | null>(null);
+  const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
+
   // Listen to OS color scheme changes
   useEffect(() => {
     if (!window.matchMedia) return;
@@ -219,6 +224,33 @@ export function App() {
       });
       return { ...prev, [appId]: next };
     });
+  };
+
+  const reorderList = <T,>(list: T[], fromIdx: number, toIdx: number): T[] => {
+    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return list;
+    const next = [...list];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    return next;
+  };
+
+  const handleDropAppTab = (targetAppId: string) => {
+    if (!dragAppId || dragAppId === targetAppId) return;
+    setOpenAppIds((prev) => reorderList(prev, prev.indexOf(dragAppId), prev.indexOf(targetAppId)));
+    setDragAppId(null);
+    setDragOverAppId(null);
+  };
+
+  const handleDropInnerTab = (appId: string, targetTabId: string) => {
+    if (!dragTabId || dragTabId === targetTabId) return;
+    setTabsByApp((prev) => {
+      const appTabs = prev[appId] || [];
+      const fromIdx = appTabs.findIndex((t) => t.id === dragTabId);
+      const toIdx = appTabs.findIndex((t) => t.id === targetTabId);
+      return { ...prev, [appId]: reorderList(appTabs, fromIdx, toIdx) };
+    });
+    setDragTabId(null);
+    setDragOverTabId(null);
   };
 
   const closeAppWorkspace = (appId: string, e: React.MouseEvent) => {
@@ -503,7 +535,29 @@ export function App() {
                   return (
                     <div
                       key={appId}
-                      className={`app-switcher-tab ${isActive ? 'active' : ''}`}
+                      draggable
+                      onDragStart={(e) => {
+                        setDragAppId(appId);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', appId);
+                      }}
+                      onDragOver={(e) => {
+                        if (!dragAppId) return;
+                        e.preventDefault();
+                        if (dragOverAppId !== appId) setDragOverAppId(appId);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverAppId === appId) setDragOverAppId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropAppTab(appId);
+                      }}
+                      onDragEnd={() => {
+                        setDragAppId(null);
+                        setDragOverAppId(null);
+                      }}
+                      className={`app-switcher-tab ${isActive ? 'active' : ''} ${dragAppId === appId ? 'dragging' : ''} ${dragOverAppId === appId && dragAppId !== appId ? 'drag-over' : ''}`}
                       onClick={() => setActiveAppId(appId)}
                     >
                       <span className="app-switcher-title">{appObj.name}</span>
@@ -529,7 +583,29 @@ export function App() {
                 {activeAppTabs.map((tab) => (
                   <div
                     key={tab.id}
-                    className={`editor-tab ${activeTabId === tab.id ? 'active' : ''}`}
+                    draggable
+                    onDragStart={(e) => {
+                      setDragTabId(tab.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', tab.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!dragTabId) return;
+                      e.preventDefault();
+                      if (dragOverTabId !== tab.id) setDragOverTabId(tab.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverTabId === tab.id) setDragOverTabId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleDropInnerTab(activeApp.id, tab.id);
+                    }}
+                    onDragEnd={() => {
+                      setDragTabId(null);
+                      setDragOverTabId(null);
+                    }}
+                    className={`editor-tab ${activeTabId === tab.id ? 'active' : ''} ${dragTabId === tab.id ? 'dragging' : ''} ${dragOverTabId === tab.id && dragTabId !== tab.id ? 'drag-over' : ''}`}
                     onClick={() => setActiveTabByApp((prev) => ({ ...prev, [activeApp.id]: tab.id }))}
                   >
                     {renderTabIcon(tab.kind)}
