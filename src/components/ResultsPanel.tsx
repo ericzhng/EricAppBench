@@ -15,22 +15,41 @@ interface ResultsPanelProps {
 
 const DEFAULT_COLORS = ['#38bdf8', '#4ec9b0', '#f59e0b', '#c586c0', '#f14c4c'];
 
+function formatTick(val: number, span: number): string {
+  if (!Number.isFinite(val)) return '0';
+  const absSpan = Math.abs(span);
+  if (absSpan > 0 && absSpan < 0.01) return val.toExponential(2);
+  if (absSpan < 1) return val.toFixed(3);
+  if (absSpan < 10) return val.toFixed(2);
+  if (Math.abs(val) >= 100000) return val.toExponential(2);
+  return val.toFixed(1);
+}
+
 const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
   const width = 760;
   const height = 280;
-  const pad = { top: 20, right: 24, bottom: 42, left: 60 };
+  const pad = { top: 20, right: 24, bottom: 42, left: 64 };
 
-  const allPoints = data.series.flatMap((s) => s.points);
-  if (allPoints.length === 0) {
-    return <div style={{ color: 'var(--text-muted)', padding: 12 }}>No chart points available.</div>;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let validCount = 0;
+
+  for (const s of data.series) {
+    for (const p of s.points) {
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+      validCount++;
+    }
   }
 
-  const xs = allPoints.map((p) => p.x);
-  const ys = allPoints.map((p) => p.y);
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
+  if (validCount === 0) {
+    return <div style={{ color: 'var(--text-muted)', padding: 12 }}>No chart points available.</div>;
+  }
 
   const spanX = maxX - minX || 1;
   const spanY = maxY - minY || 1;
@@ -50,7 +69,7 @@ const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
             <g key={idx}>
               <line x1={pad.left} y1={py} x2={width - pad.right} y2={py} stroke="var(--border-color)" strokeDasharray="3,3" />
               <text x={pad.left - 8} y={py + 4} fill="var(--text-muted)" fontSize="10" textAnchor="end">
-                {yv.toFixed(1)}
+                {formatTick(yv, spanY)}
               </text>
             </g>
           );
@@ -62,7 +81,7 @@ const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
             <g key={idx}>
               <line x1={px} y1={pad.top} x2={px} y2={height - pad.bottom} stroke="var(--border-color)" strokeDasharray="3,3" />
               <text x={px} y={height - pad.bottom + 16} fill="var(--text-muted)" fontSize="10" textAnchor="middle">
-                {xv.toFixed(1)}
+                {formatTick(xv, spanX)}
               </text>
             </g>
           );

@@ -78,11 +78,16 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
             id={`ctrl-${plugin.id}-${ctrl.id}`}
             className="input-base"
             type="number"
-            value={Number(rawVal)}
+            value={rawVal === '' ? '' : Number(rawVal)}
             min={ctrl.min}
             max={ctrl.max}
             step={ctrl.step ?? 'any'}
-            onChange={(e) => onChange(ctrl.id, e.target.value === '' ? 0 : Number(e.target.value))}
+            onChange={(e) => onChange(ctrl.id, e.target.value === '' ? '' : Number(e.target.value))}
+            onBlur={(e) => {
+              if (e.target.value === '' || Number.isNaN(Number(e.target.value))) {
+                onChange(ctrl.id, typeof ctrl.default === 'number' ? ctrl.default : 0);
+              }
+            }}
           />
         )}
 

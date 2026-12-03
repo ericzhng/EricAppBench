@@ -89,6 +89,7 @@ export function App() {
     const data = (await res.json()) as { apps: AppManifest[] };
     const loaded = data.apps || [];
     setApps(loaded);
+    setKnowledgeCache({});
 
     setParamsState((prev) => {
       const defaults = buildInitialParams(loaded);
@@ -127,19 +128,37 @@ export function App() {
   }, [loadApps]);
 
   useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws?channel=output`);
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(evt.data);
-        if (msg.channel === 'output' && msg.type === 'log') {
-          setLogs((prev) => [...prev.slice(-800), { stream: msg.stream || 'stdout', text: msg.text || '' }]);
+    let disposed = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+
+    const connect = () => {
+      if (disposed) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws?channel=output`);
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.channel === 'output' && msg.type === 'log') {
+            setLogs((prev) => [...prev.slice(-800), { stream: msg.stream || 'stdout', text: msg.text || '' }]);
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
-      }
+      };
+      ws.onclose = () => {
+        if (!disposed) {
+          reconnectTimer = window.setTimeout(connect, 2000);
+        }
+      };
     };
-    return () => ws.close();
+
+    connect();
+    return () => {
+      disposed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      ws?.close();
+    };
   }, []);
 
   const openTab = useCallback((tab: EditorTab) => {
