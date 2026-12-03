@@ -6,8 +6,6 @@ import {
   Sliders,
   FileCode2,
   BarChart3,
-  Plus,
-  RefreshCw,
   Box,
   Orbit,
   Activity,
@@ -20,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { AppManifest } from '../types/appbench';
 
-export type TabKind = 'plugin' | 'knowledge' | 'manifest' | 'results' | 'hub-guide';
+export type TabKind = 'plugin' | 'knowledge' | 'manifest' | 'results';
 
 export interface ActiveSelection {
   tabId: string;
@@ -28,14 +26,13 @@ export interface ActiveSelection {
 
 interface SidebarTreeProps {
   apps: AppManifest[];
+  activeAppId: string | null;
   selectedTabId: string | null;
+  onSelectApp: (app: AppManifest) => void;
   onSelectPlugin: (app: AppManifest, pluginId: string) => void;
   onSelectKnowledge: (app: AppManifest) => void;
   onSelectManifest: (app: AppManifest) => void;
   onSelectResults: (app: AppManifest) => void;
-  onOpenHubGuide: () => void;
-  onOpenAddApp: () => void;
-  onRefresh: () => void;
 }
 
 function renderAppIcon(icon?: string) {
@@ -66,14 +63,13 @@ function renderAppIcon(icon?: string) {
 
 export const SidebarTree: React.FC<SidebarTreeProps> = ({
   apps,
+  activeAppId,
   selectedTabId,
+  onSelectApp,
   onSelectPlugin,
   onSelectKnowledge,
   onSelectManifest,
   onSelectResults,
-  onOpenHubGuide,
-  onOpenAddApp,
-  onRefresh,
 }) => {
   const [expandedApps, setExpandedApps] = useState<Record<string, boolean>>({});
 
@@ -85,40 +81,37 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
     <aside className="sidebar">
       <div className="sidebar-header">
         <span>Tools &amp; Apps Explorer</span>
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button className="btn-ghost" title="Add New Tool / App" onClick={onOpenAddApp}>
-            <Plus size={14} />
-          </button>
-          <button className="btn-ghost" title="Refresh Apps" onClick={onRefresh}>
-            <RefreshCw size={13} />
-          </button>
-        </div>
       </div>
 
       <div className="sidebar-tree">
-        <div className="tree-section-label">Hub Documentation</div>
-        <div
-          className={`tree-node-row ${selectedTabId === 'hub-guide' ? 'selected' : ''}`}
-          style={{ paddingLeft: 14 }}
-          onClick={onOpenHubGuide}
-        >
-          <BookOpen size={14} color="#dcdcaa" />
-          <span>Adding Tools &amp; Controls Rule</span>
-        </div>
-
         <div className="tree-section-label">Registered Apps ({apps.length})</div>
         {apps.map((app) => {
           const isOpen = expandedApps[app.id] ?? true;
+          const isActiveApp = activeAppId === app.id;
           return (
             <div key={app.id}>
-              <div className="tree-app-row" onClick={() => toggleApp(app.id)}>
-                {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <div
+                className={`tree-app-row ${isActiveApp ? 'active' : ''}`}
+                onClick={() => {
+                  if (!isOpen) setExpandedApps((prev) => ({ ...prev, [app.id]: true }));
+                  onSelectApp(app);
+                }}
+              >
+                <span
+                  style={{ display: 'inline-flex', alignItems: 'center' }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleApp(app.id);
+                  }}
+                >
+                  {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                </span>
                 {renderAppIcon(app.icon)}
                 <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {app.name}
                 </span>
                 {app.execution?.language && (
-                  <span style={{ fontSize: 10, color: '#8b949e', fontWeight: 400 }}>
+                  <span style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 400 }}>
                     {app.execution.language}
                   </span>
                 )}

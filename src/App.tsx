@@ -7,7 +7,6 @@ import { KnowledgePanel } from './components/KnowledgePanel';
 import { ManifestEditorPanel } from './components/ManifestEditorPanel';
 import { ResultsPanel } from './components/ResultsPanel';
 import { BottomPanel, type LogEntry } from './components/BottomPanel';
-import { AddAppModal } from './components/AddAppModal';
 import { SettingsModal, type PanelDockPosition } from './components/SettingsModal';
 import { applyThemeToDocument, resolveTheme, type ThemeSetting } from './themes';
 
@@ -15,7 +14,7 @@ interface EditorTab {
   id: string;
   kind: TabKind;
   title: string;
-  appId?: string;
+  appId: string;
   pluginId?: string;
 }
 
@@ -37,9 +36,10 @@ function buildInitialParams(apps: AppManifest[]): Record<string, Record<string, 
 
 export function App() {
   const [apps, setApps] = useState<AppManifest[]>([]);
+  const [openAppIds, setOpenAppIds] = useState<string[]>([]);
   const [activeAppId, setActiveAppId] = useState<string | null>(null);
-  const [tabs, setTabs] = useState<EditorTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [tabsByApp, setTabsByApp] = useState<Record<string, EditorTab[]>>({});
+  const [activeTabByApp, setActiveTabByApp] = useState<Record<string, string | null>>({});
 
   const [paramsState, setParamsState] = useState<Record<string, Record<string, Record<string, unknown>>>>({});
   const [knowledgeCache, setKnowledgeCache] = useState<Record<string, { title: string; content: string }>>({});
@@ -47,7 +47,7 @@ export function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [bottomVisible, setBottomVisible] = useState(true);
-  const [bottomTab, setBottomTab] = useState<'output' | 'terminal'>('terminal');
+  const [bottomTab, setBottomTab] = useState<'output' | 'terminal'>('output');
   const [dockPosition, setDockPosition] = useState<PanelDockPosition>(() => {
     return (localStorage.getItem('appbench.dockPosition') as PanelDockPosition) || 'bottom';
   });
@@ -61,7 +61,6 @@ export function App() {
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [runningAppId, setRunningAppId] = useState<string | null>(null);
-  const [addModalOpen, setAddModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Listen to OS color scheme changes
@@ -109,16 +108,17 @@ export function App() {
     if (loaded.length > 0 && !activeAppId) {
       const first = loaded[0];
       setActiveAppId(first.id);
+      setOpenAppIds((prev) => (prev.includes(first.id) ? prev : [...prev, first.id]));
       if (first.plugins.length > 0) {
         const firstTab: EditorTab = {
           id: `plugin:${first.id}:${first.plugins[0].id}`,
           kind: 'plugin',
-          title: `${first.name} · ${first.plugins[0].name}`,
+          title: first.plugins[0].name,
           appId: first.id,
           pluginId: first.plugins[0].id,
         };
-        setTabs([firstTab]);
-        setActiveTabId(firstTab.id);
+        setTabsByApp((prev) => ({ ...prev, [first.id]: [firstTab] }));
+        setActiveTabByApp((prev) => ({ ...prev, [first.id]: firstTab.id }));
       }
     }
   }, [activeAppId]);
@@ -162,20 +162,60 @@ export function App() {
   }, []);
 
   const openTab = useCallback((tab: EditorTab) => {
-    setTabs((prev) => (prev.some((t) => t.id === tab.id) ? prev : [...prev, tab]));
-    setActiveTabId(tab.id);
-    if (tab.appId) setActiveAppId(tab.appId);
+    setOpenAppIds((prev) => (prev.includes(tab.appId) ? prev : [...prev, tab.appId]));
+    setActiveAppId(tab.appId);
+    setTabsByApp((prev) => {
+      const appTabs = prev[tab.appId] || [];
+      if (appTabs.some((t) => t.id === tab.id)) return prev;
+      return { ...prev, [tab.appId]: [...appTabs, tab] };
+    });
+    setActiveTabByApp((prev) => ({ ...prev, [tab.appId]: tab.id }));
   }, []);
 
-  const closeTab = (tabId: string, e: React.MouseEvent) => {
+  const closeTab = (appId: string, tabId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setTabs((prev) => {
-      const next = prev.filter((t) => t.id !== tabId);
-      if (activeTabId === tabId) {
-        setActiveTabId(next.length > 0 ? next[next.length - 1].id : null);
+    setTabsByApp((prev) => {
+      const appTabs = prev[appId] || [];
+      const next = appTabs.filter((t) => t.id !== tabId);
+      setActiveTabByApp((prevActive) => {
+        if (prevActive[appId] !== tabId) return prevActive;
+        return { ...prevActive, [appId]: next.length > 0 ? next[next.length - 1].id : null };
+      });
+      return { ...prev, [appId]: next };
+    });
+  };
+
+  const closeAppWorkspace = (appId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setOpenAppIds((prev) => {
+      const idx = prev.indexOf(appId);
+      const next = prev.filter((id) => id !== appId);
+      if (activeAppId === appId) {
+        const fallback = next[idx] || next[idx - 1] || next[0] || null;
+        setActiveAppId(fallback);
       }
       return next;
     });
+  };
+
+  const handleSelectApp = (app: AppManifest) => {
+    setOpenAppIds((prev) => (prev.includes(app.id) ? prev : [...prev, app.id]));
+    setActiveAppId(app.id);
+    const existing = tabsByApp[app.id] || [];
+    if (existing.length === 0) {
+      if (app.plugins.length > 0) {
+        const firstPlugin = app.plugins[0];
+        openTab({
+          id: `plugin:${app.id}:${firstPlugin.id}`,
+          kind: 'plugin',
+          title: firstPlugin.name,
+          appId: app.id,
+          pluginId: firstPlugin.id,
+        });
+      } else {
+        handleSelectKnowledge(app);
+      }
+    }
   };
 
   const handleSelectPlugin = (app: AppManifest, pluginId: string) => {
@@ -184,7 +224,7 @@ export function App() {
     openTab({
       id: `plugin:${app.id}:${plugin.id}`,
       kind: 'plugin',
-      title: `${app.name} · ${plugin.name}`,
+      title: plugin.name,
       appId: app.id,
       pluginId: plugin.id,
     });
@@ -194,7 +234,7 @@ export function App() {
     openTab({
       id: `knowledge:${app.id}`,
       kind: 'knowledge',
-      title: `${app.name} · Knowledge`,
+      title: 'Knowledge',
       appId: app.id,
     });
     if (!knowledgeCache[app.id]) {
@@ -206,26 +246,11 @@ export function App() {
     }
   };
 
-  const handleOpenHubGuide = async () => {
-    openTab({
-      id: 'hub-guide',
-      kind: 'hub-guide',
-      title: 'Hub Guide · Adding Tools',
-    });
-    if (!knowledgeCache['__hub__']) {
-      const res = await fetch('/api/docs/adding-tools');
-      if (res.ok) {
-        const data = await res.json();
-        setKnowledgeCache((prev) => ({ ...prev, __hub__: data }));
-      }
-    }
-  };
-
   const handleSelectManifest = (app: AppManifest) => {
     openTab({
       id: `manifest:${app.id}`,
       kind: 'manifest',
-      title: `${app.id}/appbench.json`,
+      title: 'appbench.json',
       appId: app.id,
     });
   };
@@ -234,7 +259,7 @@ export function App() {
     openTab({
       id: `results:${app.id}`,
       kind: 'results',
-      title: `${app.name} · Results`,
+      title: 'Results',
       appId: app.id,
     });
   };
@@ -313,32 +338,19 @@ export function App() {
     await loadApps();
   };
 
-  const handleCreateApp = async (manifest: AppManifest) => {
-    const res = await fetch('/api/apps', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(manifest),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error || 'Failed to create app');
-    }
-    await loadApps();
-    setActiveAppId(manifest.id);
-    if (manifest.plugins[0]) {
-      handleSelectPlugin(manifest, manifest.plugins[0].id);
-    }
-  };
-
-  const activeApp = useMemo(() => apps.find((a) => a.id === activeAppId) || apps[0] || null, [apps, activeAppId]);
-  const activeTab = useMemo(() => tabs.find((t) => t.id === activeTabId) || null, [tabs, activeTabId]);
+  const activeApp = useMemo(() => apps.find((a) => a.id === activeAppId) || null, [apps, activeAppId]);
+  const activeAppTabs = useMemo(() => (activeAppId ? tabsByApp[activeAppId] || [] : []), [tabsByApp, activeAppId]);
+  const activeTabId = activeAppId ? activeTabByApp[activeAppId] || null : null;
+  const activeTab = useMemo(
+    () => activeAppTabs.find((t) => t.id === activeTabId) || null,
+    [activeAppTabs, activeTabId]
+  );
 
   const renderTabIcon = (kind: TabKind) => {
     switch (kind) {
       case 'plugin':
         return <Sliders size={13} color="#c586c0" />;
       case 'knowledge':
-      case 'hub-guide':
         return <BookOpen size={13} color="#dcdcaa" />;
       case 'results':
         return <BarChart3 size={13} color="#4ec9b0" />;
@@ -363,49 +375,12 @@ export function App() {
 
   return (
     <div className="vscode-shell">
-      {/* Top Title / Run Toolbar */}
+      {/* Top Title Bar */}
       <header className="titlebar">
         <div className="titlebar-left">
           <i className="codicon codicon-rocket" style={{ color: 'var(--accent)', fontSize: 16 }} />
           <span>AppBench</span>
           <span className="titlebar-badge">Engineering &amp; Analysis Hub</span>
-        </div>
-
-        <div className="titlebar-actions">
-          {apps.length > 0 && (
-            <select
-              className="input-base"
-              style={{ width: 210, padding: '3px 8px', fontSize: 12 }}
-              value={activeApp?.id || ''}
-              onChange={(e) => setActiveAppId(e.target.value)}
-            >
-              {apps.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} ({a.execution?.language || 'cli'})
-                </option>
-              ))}
-            </select>
-          )}
-
-          <button
-            className="btn"
-            disabled={!activeApp || runningAppId !== null}
-            onClick={() => activeApp && handleRunApp(activeApp.id, false)}
-            title="Run analysis only"
-          >
-            <i className="codicon codicon-play" />
-            Run Analysis
-          </button>
-
-          <button
-            className="btn btn-success"
-            disabled={!activeApp || runningAppId !== null}
-            onClick={() => activeApp && handleRunApp(activeApp.id, true)}
-            title="Run analysis followed by postprocessing"
-          >
-            <i className="codicon codicon-run-all" />
-            {runningAppId ? 'Running...' : 'Run & Postprocess'}
-          </button>
         </div>
       </header>
 
@@ -419,26 +394,6 @@ export function App() {
               onClick={() => setSidebarOpen((v) => !v)}
             >
               <i className="codicon codicon-files" />
-            </button>
-            <button className="activity-btn" title="Hub Guide: Adding Tools" onClick={handleOpenHubGuide}>
-              <i className="codicon codicon-book" />
-            </button>
-            <button className="activity-btn" title="Add New Tool / App" onClick={() => setAddModalOpen(true)}>
-              <i className="codicon codicon-new-folder" />
-            </button>
-            <button
-              className={`activity-btn ${bottomVisible && bottomTab === 'terminal' ? 'active' : ''}`}
-              title="Toggle Terminal"
-              onClick={() => {
-                if (bottomVisible && bottomTab === 'terminal') {
-                  setBottomVisible(false);
-                } else {
-                  setBottomVisible(true);
-                  setBottomTab('terminal');
-                }
-              }}
-            >
-              <i className="codicon codicon-terminal" />
             </button>
           </div>
 
@@ -456,14 +411,13 @@ export function App() {
         {sidebarOpen && (
           <SidebarTree
             apps={apps}
+            activeAppId={activeAppId}
             selectedTabId={activeTabId}
+            onSelectApp={handleSelectApp}
             onSelectPlugin={handleSelectPlugin}
             onSelectKnowledge={handleSelectKnowledge}
             onSelectManifest={handleSelectManifest}
             onSelectResults={handleSelectResults}
-            onOpenHubGuide={handleOpenHubGuide}
-            onOpenAddApp={() => setAddModalOpen(true)}
-            onRefresh={loadApps}
           />
         )}
 
@@ -471,52 +425,66 @@ export function App() {
           {dockPosition === 'left' && panelNode}
 
           <main className="main-column">
-            {/* Middle Editor Tabs */}
-            <div className="tabs-bar">
-              {tabs.map((tab) => (
-                <div
-                  key={tab.id}
-                  className={`editor-tab ${activeTabId === tab.id ? 'active' : ''}`}
-                  onClick={() => {
-                    setActiveTabId(tab.id);
-                    if (tab.appId) setActiveAppId(tab.appId);
-                  }}
-                >
-                  {renderTabIcon(tab.kind)}
-                  <span>{tab.title}</span>
-                  <button className="tab-close" onClick={(e) => closeTab(tab.id, e)}>
-                    <X size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
+            {/* Big App Switcher Tabs */}
+            {openAppIds.length > 0 && (
+              <div className="app-switcher-bar">
+                {openAppIds.map((appId) => {
+                  const appObj = apps.find((a) => a.id === appId);
+                  if (!appObj) return null;
+                  const isActive = appId === activeAppId;
+                  return (
+                    <div
+                      key={appId}
+                      className={`app-switcher-tab ${isActive ? 'active' : ''}`}
+                      onClick={() => setActiveAppId(appId)}
+                    >
+                      <span className="app-switcher-title">{appObj.name}</span>
+                      {appObj.execution?.language && (
+                        <span className="app-switcher-lang">{appObj.execution.language}</span>
+                      )}
+                      <button
+                        className="tab-close"
+                        title={`Close ${appObj.name}`}
+                        onClick={(e) => closeAppWorkspace(appId, e)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Inner Tabs for Active App */}
+            {activeApp && (
+              <div className="tabs-bar">
+                {activeAppTabs.map((tab) => (
+                  <div
+                    key={tab.id}
+                    className={`editor-tab ${activeTabId === tab.id ? 'active' : ''}`}
+                    onClick={() => setActiveTabByApp((prev) => ({ ...prev, [activeApp.id]: tab.id }))}
+                  >
+                    {renderTabIcon(tab.kind)}
+                    <span>{tab.title}</span>
+                    <button className="tab-close" onClick={(e) => closeTab(activeApp.id, tab.id, e)}>
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Middle Active Panel */}
             <div className="editor-content">
-              {!activeTab && (
+              {(!activeApp || !activeTab) && (
                 <div style={{ maxWidth: 680, marginTop: 32 }}>
                   <h1 style={{ color: 'var(--text-bright)', marginBottom: 8 }}>Welcome to AppBench</h1>
                   <p style={{ color: 'var(--text-muted)', lineHeight: 1.6 }}>
-                    Select a tool or plugin from the left Explorer tree to configure parameters, read its Knowledge Page,
-                    customize UI controls in <code>appbench.json</code>, or run analysis and postprocessing.
+                    Select a tool or plugin from the left Explorer tree to open its workspace, configure parameters,
+                    read its Knowledge Page, customize UI controls in <code>appbench.json</code>, or run analysis and
+                    postprocessing.
                   </p>
-                  <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
-                    <button className="btn btn-primary" onClick={handleOpenHubGuide}>
-                      <i className="codicon codicon-book" /> Read Adding Tools Guide
-                    </button>
-                    <button className="btn" onClick={() => setAddModalOpen(true)}>
-                      <i className="codicon codicon-add" /> Add New Tool / App
-                    </button>
-                  </div>
                 </div>
-              )}
-
-              {activeTab?.kind === 'hub-guide' && (
-                <KnowledgePanel
-                  title={knowledgeCache['__hub__']?.title || 'Hub Guide: Adding Tools & Custom Controls'}
-                  subtitle="AppBench Documentation"
-                  markdown={knowledgeCache['__hub__']?.content || 'Loading documentation...'}
-                />
               )}
 
               {activeTab?.kind === 'knowledge' && activeTab.appId && (() => {
@@ -601,7 +569,6 @@ export function App() {
         </div>
       </footer>
 
-      <AddAppModal open={addModalOpen} onClose={() => setAddModalOpen(false)} onCreate={handleCreateApp} />
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
