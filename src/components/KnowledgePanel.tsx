@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { marked } from 'marked';
+import { renderSafeMarkdown } from '../utils/markdown';
 
 interface KnowledgePanelProps {
   title: string;
@@ -8,9 +8,7 @@ interface KnowledgePanelProps {
 }
 
 export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({ title, subtitle, markdown }) => {
-  const html = useMemo(() => {
-    return marked.parse(markdown || '', { async: false }) as string;
-  }, [markdown]);
+  const html = useMemo(() => renderSafeMarkdown(markdown), [markdown]);
 
   return (
     <div>

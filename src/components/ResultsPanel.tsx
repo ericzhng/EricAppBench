@@ -1,5 +1,5 @@
 import React from 'react';
-import { marked } from 'marked';
+import { renderSafeMarkdown } from '../utils/markdown';
 import type {
   AppManifest,
   ChartArtifactData,
@@ -201,7 +201,7 @@ const renderArtifact = (art: LoadedArtifact, idx: number) => {
       {art.type === 'markdown' && (
         <div
           className="markdown-body"
-          dangerouslySetInnerHTML={{ __html: marked.parse(String(art.data || ''), { async: false }) as string }}
+          dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(String(art.data || '')) }}
         />
       )}
 
