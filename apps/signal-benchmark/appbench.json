@@ -1,0 +1,43 @@
+{
+  "$schema": "../../schemas/appbench.schema.json",
+  "id": "signal-benchmark",
+  "name": "Signal & Harmonic Analyzer",
+  "version": "1.0.0",
+  "description": "Synthesize multi-tone signals, apply damping/noise, and inspect waveform metrics",
+  "category": "Signal Processing",
+  "icon": "activity",
+  "knowledge": {
+    "title": "Signal & Harmonic Analyzer Guide",
+    "file": "README.md"
+  },
+  "plugins": [
+    {
+      "id": "waveform-generator",
+      "name": "Waveform Generator",
+      "description": "Configure fundamental frequency, harmonic ratio, and damping",
+      "controls": [
+        { "id": "freq_hz", "label": "Fundamental Frequency", "type": "slider", "default": 5, "min": 1, "max": 30, "step": 1, "unit": "Hz" },
+        { "id": "harmonic_amp", "label": "3rd Harmonic Amplitude", "type": "slider", "default": 0.35, "min": 0, "max": 1, "step": 0.05 },
+        { "id": "damping", "label": "Exponential Damping", "type": "number", "default": 0.8, "min": 0, "max": 5, "step": 0.1 },
+        { "id": "window_type", "label": "Window Function", "type": "select", "default": "hann", "options": [
+          { "label": "Rectangular (None)", "value": "rect" },
+          { "label": "Hann Window", "value": "hann" }
+        ]}
+      ]
+    }
+  ],
+  "execution": {
+    "language": "python",
+    "command": "python",
+    "args": ["analyze.py", "--config", "{{configFile}}", "--output", "{{outputDir}}"],
+    "workingDir": "."
+  },
+  "postprocessing": {
+    "command": "python",
+    "args": ["-c", "print('[SignalBenchmark] Postprocess complete')"],
+    "outputs": [
+      { "type": "chart", "title": "Synthesized Waveform", "file": "waveform.json" },
+      { "type": "table", "title": "Signal Statistics", "file": "stats.json" }
+    ]
+  }
+}

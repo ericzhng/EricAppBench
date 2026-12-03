@@ -1,0 +1,130 @@
+{
+  "$schema": "../../schemas/appbench.schema.json",
+  "id": "orbit-propagator",
+  "name": "Orbit Propagator",
+  "version": "1.0.0",
+  "description": "GMAT-style two-body & J2 orbital propagation and postprocessing mission analysis",
+  "category": "Astrodynamics",
+  "icon": "orbit",
+  "knowledge": {
+    "title": "Orbit Propagator — Mission Analysis Guide",
+    "file": "README.md"
+  },
+  "plugins": [
+    {
+      "id": "spacecraft-orbit",
+      "name": "Spacecraft & Initial Orbit",
+      "description": "Configure Keplerian orbital elements and force model perturbations",
+      "controls": [
+        {
+          "id": "sec_elements",
+          "label": "Keplerian Orbital Elements",
+          "type": "section",
+          "description": "Initial classical elements in Earth-Centered Inertial (ECI) frame"
+        },
+        {
+          "id": "spacecraft_name",
+          "label": "Spacecraft Name",
+          "type": "text",
+          "default": "Sat-Alpha"
+        },
+        {
+          "id": "sma_km",
+          "label": "Semi-Major Axis (a)",
+          "type": "number",
+          "default": 6878.137,
+          "min": 6450,
+          "max": 50000,
+          "step": 10,
+          "unit": "km",
+          "description": "Earth mean radius is 6378.137 km (500 km altitude = 6878.137 km)"
+        },
+        {
+          "id": "eccentricity",
+          "label": "Eccentricity (e)",
+          "type": "slider",
+          "default": 0.015,
+          "min": 0,
+          "max": 0.75,
+          "step": 0.005,
+          "description": "0 = circular orbit, < 1 = elliptical orbit"
+        },
+        {
+          "id": "inclination_deg",
+          "label": "Inclination (i)",
+          "type": "number",
+          "default": 51.6,
+          "min": 0,
+          "max": 180,
+          "step": 0.1,
+          "unit": "deg"
+        },
+        {
+          "id": "force_model",
+          "label": "Force Model",
+          "type": "select",
+          "default": "J2",
+          "options": [
+            { "label": "Two-Body Keplerian", "value": "kepler" },
+            { "label": "Earth J2 Perturbation", "value": "J2" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "propagator-settings",
+      "name": "Propagator & Solver",
+      "description": "Configure integration duration, time step, and output options",
+      "controls": [
+        {
+          "id": "duration_hours",
+          "label": "Propagation Duration",
+          "type": "number",
+          "default": 3.0,
+          "min": 0.5,
+          "max": 24,
+          "step": 0.5,
+          "unit": "hours"
+        },
+        {
+          "id": "step_sec",
+          "label": "Time Step",
+          "type": "number",
+          "default": 60,
+          "min": 10,
+          "max": 600,
+          "step": 10,
+          "unit": "s"
+        },
+        {
+          "id": "compute_velocity",
+          "label": "Include Orbital Velocity Curve",
+          "type": "checkbox",
+          "default": true
+        },
+        {
+          "id": "plot_color",
+          "label": "Altitude Curve Color",
+          "type": "color",
+          "default": "#38bdf8"
+        }
+      ]
+    }
+  ],
+  "execution": {
+    "language": "python",
+    "command": "python",
+    "args": ["run_analysis.py", "--config", "{{configFile}}", "--output", "{{outputDir}}"],
+    "workingDir": ".",
+    "timeoutSec": 60
+  },
+  "postprocessing": {
+    "command": "python",
+    "args": ["postprocess.py", "--dir", "{{outputDir}}"],
+    "outputs": [
+      { "type": "chart", "title": "Altitude Profile vs. Mission Elapsed Time", "file": "altitude_chart.json" },
+      { "type": "table", "title": "Mission Summary Metrics", "file": "summary_table.json" },
+      { "type": "markdown", "title": "Flight Dynamics Report", "file": "report.md" }
+    ]
+  }
+}
