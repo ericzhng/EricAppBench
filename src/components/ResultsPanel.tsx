@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { renderSafeMarkdown } from '../utils/markdown';
 import type {
   AppManifest,
@@ -8,9 +8,15 @@ import type {
   TableArtifactData,
 } from '../types/appbench';
 
+interface RunHistoryItem {
+  runId: string;
+  timestamp: number;
+}
+
 interface ResultsPanelProps {
   app: AppManifest;
   result: RunResult | null;
+  onSelectRun?: (runId: string) => void;
 }
 
 const DEFAULT_COLORS = ['#38bdf8', '#4ec9b0', '#f59e0b', '#c586c0', '#f14c4c'];
@@ -218,7 +224,24 @@ const renderArtifact = (art: LoadedArtifact, idx: number) => {
   );
 };
 
-export const ResultsPanel: React.FC<ResultsPanelProps> = ({ app, result }) => {
+export const ResultsPanel: React.FC<ResultsPanelProps> = ({ app, result, onSelectRun }) => {
+  const [history, setHistory] = useState<RunHistoryItem[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/apps/${app.id}/runs`)
+      .then((r) => (r.ok ? r.json() : { runs: [] }))
+      .then((data: { runs?: RunHistoryItem[] }) => {
+        if (!cancelled) setHistory(data.runs || []);
+      })
+      .catch(() => {
+        if (!cancelled) setHistory([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [app.id, result?.runId]);
+
   return (
     <div>
       <div className="panel-header">
@@ -232,13 +255,32 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({ app, result }) => {
               Run <code>{result.runId}</code> &bull; Status:{' '}
               <strong style={{ color: result.status === 'success' ? 'var(--success)' : 'var(--error)' }}>
                 {result.status.toUpperCase()}
-              </strong>{' '}
-              &bull; Duration: {result.durationMs} ms
+              </strong>
+              {result.durationMs > 0 && ` • Duration: ${result.durationMs} ms`}
             </p>
           ) : (
-            <p className="panel-subtitle">Click &ldquo;Run &amp; Postprocess&rdquo; in the top bar to execute this tool.</p>
+            <p className="panel-subtitle">Run analysis from a plugin panel or select a previous run from history.</p>
           )}
         </div>
+
+        {history.length > 0 && onSelectRun && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Run History:</span>
+            <select
+              className="input-base"
+              style={{ width: 220, padding: '4px 8px', fontSize: 12 }}
+              value={result?.runId || ''}
+              onChange={(e) => e.target.value && onSelectRun(e.target.value)}
+            >
+              {!result && <option value="">Select a past run ({history.length})...</option>}
+              {history.map((h) => (
+                <option key={h.runId} value={h.runId}>
+                  {h.timestamp ? new Date(h.timestamp).toLocaleString() : h.runId}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {!result && (

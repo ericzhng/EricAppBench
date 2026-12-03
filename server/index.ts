@@ -373,6 +373,47 @@ app.post('/api/apps', async (req, res) => {
   }
 });
 
+app.get('/api/apps/:id/runs', async (req, res) => {
+  try {
+    const safeId = path.basename(req.params.id);
+    await fs.mkdir(RUNS_DIR, { recursive: true });
+    const entries = await fs.readdir(RUNS_DIR, { withFileTypes: true });
+    const prefix = `${safeId}-`;
+    const runs = entries
+      .filter((e) => e.isDirectory() && e.name.startsWith(prefix))
+      .map((e) => {
+        const ts = Number(e.name.slice(prefix.length));
+        return { runId: e.name, timestamp: Number.isFinite(ts) ? ts : 0 };
+      })
+      .sort((a, b) => b.timestamp - a.timestamp);
+    res.json({ runs });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.get('/api/apps/:id/runs/:runId', async (req, res) => {
+  try {
+    const { manifest } = await getAppManifest(req.params.id);
+    const safeRunId = path.basename(req.params.runId);
+    const runDir = resolveWithin(RUNS_DIR, safeRunId);
+    const outputDir = path.join(runDir, 'output');
+    const artifacts = await loadPostprocessArtifacts(manifest, outputDir);
+    const result: RunResult = {
+      runId: safeRunId,
+      appId: manifest.id,
+      status: 'success',
+      exitCode: 0,
+      durationMs: 0,
+      outputDir,
+      artifacts,
+    };
+    res.json(result);
+  } catch (err) {
+    res.status(404).json({ error: (err as Error).message });
+  }
+});
+
 app.post('/api/apps/:id/cancel', (req, res) => {
   const safeId = path.basename(req.params.id);
   let cancelledAny = false;

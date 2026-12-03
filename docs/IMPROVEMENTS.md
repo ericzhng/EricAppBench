@@ -23,7 +23,7 @@ This document tracks identified bugs, imperfections, and future improvement idea
 ### Execution & Run Management
 - [x] **Stop / Cancel Running Job**: Track active runs on the server (`POST /api/apps/:id/cancel`) and show a **Stop** button in `PluginPanel.tsx` while running.
 - [ ] **Async Run Lifecycle (202 Accepted)**: Return `{ runId }` immediately from `POST /api/apps/:id/run` and stream completion/artifacts over WebSocket.
-- [ ] **Run History & Comparison Browser**: Add `GET /api/apps/:id/runs` to list past runs from `.runs/`, inspect previous `params.json` and outputs, and compare two runs side-by-side in `ResultsPanel`.
+- [x] **Run History Browser**: Add `GET /api/apps/:id/runs` and `GET /api/apps/:id/runs/:runId` to list and load past runs from `.runs/` in `ResultsPanel.tsx` (side-by-side comparison still pending).
 
 ### UI Controls & Manifest Editor
 - [x] **Implement Unused Schema Features (`group`, `required`)**: Support collapsible parameter groups (`group`) and required-field validation (`required`) in `PluginPanel.tsx` (conditional `visibleWhen` still pending).

@@ -340,6 +340,14 @@ export function App() {
     }
   };
 
+  const handleLoadRun = async (appId: string, runId: string) => {
+    const res = await fetch(`/api/apps/${appId}/runs/${encodeURIComponent(runId)}`);
+    if (res.ok) {
+      const result = (await res.json()) as RunResult;
+      setResultsByApp((prev) => ({ ...prev, [appId]: result }));
+    }
+  };
+
   const handleCancelApp = async (appId: string) => {
     try {
       await fetch(`/api/apps/${appId}/cancel`, { method: 'POST' });
@@ -549,7 +557,13 @@ export function App() {
               {activeTab?.kind === 'results' && activeTab.appId && (() => {
                 const app = apps.find((a) => a.id === activeTab.appId);
                 if (!app) return <div>App not found.</div>;
-                return <ResultsPanel app={app} result={resultsByApp[app.id] || null} />;
+                return (
+                  <ResultsPanel
+                    app={app}
+                    result={resultsByApp[app.id] || null}
+                    onSelectRun={(runId) => handleLoadRun(app.id, runId)}
+                  />
+                );
               })()}
             </div>
 
