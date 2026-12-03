@@ -41,7 +41,14 @@ export function App() {
   const [tabsByApp, setTabsByApp] = useState<Record<string, EditorTab[]>>({});
   const [activeTabByApp, setActiveTabByApp] = useState<Record<string, string | null>>({});
 
-  const [paramsState, setParamsState] = useState<Record<string, Record<string, Record<string, unknown>>>>({});
+  const [paramsState, setParamsState] = useState<Record<string, Record<string, Record<string, unknown>>>>(() => {
+    try {
+      const saved = localStorage.getItem('appbench.params');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
   const [knowledgeCache, setKnowledgeCache] = useState<Record<string, { title: string; content: string }>>({});
   const [resultsByApp, setResultsByApp] = useState<Record<string, RunResult>>({});
 
@@ -82,6 +89,14 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('appbench.dockPosition', dockPosition);
   }, [dockPosition]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('appbench.params', JSON.stringify(paramsState));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [paramsState]);
 
   const loadApps = useCallback(async () => {
     const res = await fetch('/api/apps');

@@ -1,5 +1,5 @@
-import React from 'react';
-import { RotateCcw, Play } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { RotateCcw, Play, ChevronDown, ChevronRight } from 'lucide-react';
 import type { AppManifest, AppPlugin, UIControl } from '../types/appbench';
 
 interface PluginPanelProps {
@@ -21,6 +21,24 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
   onRunApp,
   isRunning,
 }) => {
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
+  const missingRequired = useMemo(() => {
+    const missing = new Set<string>();
+    for (const ctrl of plugin.controls) {
+      if (ctrl.type === 'section' || !ctrl.required) continue;
+      const val = values[ctrl.id] ?? ctrl.default;
+      if (val === undefined || val === null || val === '') {
+        missing.add(ctrl.id);
+      }
+    }
+    return missing;
+  }, [plugin.controls, values]);
+
+  const toggleGroup = (groupName: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }));
+  };
+
   const renderControl = (ctrl: UIControl) => {
     if (ctrl.type === 'section') {
       return (
@@ -32,11 +50,19 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
     }
 
     const rawVal = values[ctrl.id] ?? ctrl.default ?? '';
+    const isMissing = missingRequired.has(ctrl.id);
 
     return (
-      <div key={ctrl.id} className="control-card">
+      <div
+        key={ctrl.id}
+        className="control-card"
+        style={isMissing ? { borderColor: 'var(--error)' } : undefined}
+      >
         <div className="control-label-row">
-          <label htmlFor={`ctrl-${plugin.id}-${ctrl.id}`}>{ctrl.label}</label>
+          <label htmlFor={`ctrl-${plugin.id}-${ctrl.id}`}>
+            {ctrl.label}
+            {ctrl.required && <span style={{ color: 'var(--error)', marginLeft: 4 }}>*</span>}
+          </label>
           {ctrl.unit && <span className="control-unit">{ctrl.unit}</span>}
         </div>
 
@@ -153,10 +179,35 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
           </div>
         )}
 
+        {isMissing && (
+          <div style={{ color: 'var(--error)', fontSize: 11, marginTop: 4 }}>This field is required.</div>
+        )}
         {ctrl.description && <div className="control-help">{ctrl.description}</div>}
       </div>
     );
   };
+
+  // Group controls while preserving order of first appearance
+  const sections = useMemo(() => {
+    const result: { group: string | null; controls: UIControl[] }[] = [];
+    const groupMap = new Map<string, UIControl[]>();
+
+    for (const ctrl of plugin.controls) {
+      const grp = ctrl.group?.trim() || null;
+      if (!grp) {
+        result.push({ group: null, controls: [ctrl] });
+      } else {
+        let arr = groupMap.get(grp);
+        if (!arr) {
+          arr = [];
+          groupMap.set(grp, arr);
+          result.push({ group: grp, controls: arr });
+        }
+        arr.push(ctrl);
+      }
+    }
+    return result;
+  }, [plugin.controls]);
 
   return (
     <div>
@@ -173,14 +224,40 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
             <RotateCcw size={13} />
             Reset
           </button>
-          <button className="btn btn-primary" onClick={onRunApp} disabled={isRunning}>
+          <button
+            className="btn btn-primary"
+            onClick={onRunApp}
+            disabled={isRunning || missingRequired.size > 0}
+            title={missingRequired.size > 0 ? 'Fill in all required fields before running' : 'Run analysis and postprocessing'}
+          >
             <Play size={13} />
             {isRunning ? 'Running...' : 'Run & Postprocess'}
           </button>
         </div>
       </div>
 
-      <div className="controls-grid">{plugin.controls.map(renderControl)}</div>
+      <div className="controls-grid">
+        {sections.map((sec, idx) => {
+          if (!sec.group) {
+            return sec.controls.map(renderControl);
+          }
+          const isCollapsed = !!collapsedGroups[sec.group];
+          return (
+            <React.Fragment key={`group-${sec.group}-${idx}`}>
+              <div
+                className="control-section-divider"
+                style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
+                onClick={() => toggleGroup(sec.group!)}
+              >
+                {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                <span style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--text-bright)' }}>{sec.group}</span>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>({sec.controls.length})</span>
+              </div>
+              {!isCollapsed && sec.controls.map(renderControl)}
+            </React.Fragment>
+          );
+        })}
+      </div>
     </div>
   );
 };
