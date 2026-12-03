@@ -23,7 +23,7 @@ This document tracks identified bugs, imperfections, and future improvement idea
 ### Execution & Run Management
 - [x] **Stop / Cancel Running Job**: Track active runs on the server (`POST /api/apps/:id/cancel`) and show a **Stop** button in `PluginPanel.tsx` while running.
 - [x] **Async Run Lifecycle (202 Accepted)**: Return `{ runId }` immediately from `POST /api/apps/:id/run` and stream completion/artifacts over WebSocket.
-- [x] **Run History Browser**: Add `GET /api/apps/:id/runs` and `GET /api/apps/:id/runs/:runId` to list and load past runs from `.runs/` in `ResultsPanel.tsx` (side-by-side comparison still pending).
+- [x] **Run History & Comparison Browser**: Add `GET /api/apps/:id/runs` and `GET /api/apps/:id/runs/:runId` to list/load past runs from `.runs/` and compare two runs side-by-side in `ResultsPanel.tsx`.
 
 ### UI Controls & Manifest Editor
 - [x] **Implement Unused Schema Features (`group`, `required`, `visibleWhen`)**: Support collapsible parameter groups (`group`), required-field validation (`required`), and conditional visibility (`visibleWhen`) in `PluginPanel.tsx`.
@@ -32,5 +32,5 @@ This document tracks identified bugs, imperfections, and future improvement idea
 - [x] **Live JSON Schema Validation**: Validate `appbench.json` edits live in `ManifestEditorPanel.tsx` against `appbench.schema.json` rules before saving.
 
 ### Visualization & Terminal
-- [x] **Interactive Charts & Export**: Add hover crosshairs/readouts on `SvgChart` and **Export CSV** buttons on chart and table cards in `ResultsPanel.tsx` (zoom/pan & PNG export still pending).
+- [x] **Interactive Charts & Export**: Add hover crosshairs/readouts on `SvgChart` and **Export CSV / PNG** buttons on chart and table cards in `ResultsPanel.tsx`.
 - [ ] **Native PTY Terminal (`node-pty`)**: Replace the line-buffered stdio pipe in `server/index.ts` and `BottomPanel.tsx` with `node-pty` and forward `FitAddon` resize events (`cols`, `rows`) for full interactive CLI support.

@@ -61,7 +61,45 @@ function findNearestPoint(points: { x: number; y: number }[], targetX: number): 
   return best;
 }
 
-const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
+function downloadSvgAsPng(svgId: string, filename: string) {
+  const svgEl = document.getElementById(svgId) as SVGSVGElement | null;
+  if (!svgEl) return;
+
+  const clone = svgEl.cloneNode(true) as SVGSVGElement;
+  const styles = getComputedStyle(document.documentElement);
+  let serialized = new XMLSerializer().serializeToString(clone);
+  serialized = serialized.replace(/var\((--[a-zA-Z0-9-]+)\)/g, (_, varName) => {
+    return styles.getPropertyValue(varName).trim() || '#1e1e1e';
+  });
+
+  const blob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.onload = () => {
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = 760 * scale;
+    canvas.height = 280 * scale;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.scale(scale, scale);
+      ctx.drawImage(img, 0, 0, 760, 280);
+      canvas.toBlob((pngBlob) => {
+        if (!pngBlob) return;
+        const pngUrl = URL.createObjectURL(pngBlob);
+        const a = document.createElement('a');
+        a.href = pngUrl;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(pngUrl);
+      }, 'image/png');
+    }
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
+}
+
+const SvgChart: React.FC<{ data: ChartArtifactData; svgId?: string }> = ({ data, svgId }) => {
   const [hoverDataX, setHoverDataX] = useState<number | null>(null);
   const width = 760;
   const height = 280;
@@ -122,6 +160,7 @@ const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
   return (
     <div>
       <svg
+        id={svgId}
         viewBox={`0 0 ${width} ${height}`}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverDataX(null)}
@@ -247,10 +286,11 @@ const SvgChart: React.FC<{ data: ChartArtifactData }> = ({ data }) => {
   );
 };
 
-const renderArtifact = (art: LoadedArtifact, idx: number) => {
+const renderArtifact = (art: LoadedArtifact, idx: number, idPrefix = 'main') => {
+  const svgId = `chart-svg-${idPrefix}-${idx}`;
   return (
     <div
-      key={`${art.file}-${idx}`}
+      key={`${idPrefix}-${art.file}-${idx}`}
       style={{
         background: 'var(--bg-card)',
         border: '1px solid var(--border-color)',
@@ -261,7 +301,7 @@ const renderArtifact = (art: LoadedArtifact, idx: number) => {
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
         <h3 style={{ margin: 0, fontSize: 14.5, color: 'var(--text-bright)' }}>{art.title}</h3>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {(art.type === 'table' || art.type === 'chart') && (
             <button
               className="btn"
@@ -285,11 +325,24 @@ const renderArtifact = (art: LoadedArtifact, idx: number) => {
               <Download size={12} /> CSV
             </button>
           )}
+          {art.type === 'chart' && (
+            <button
+              className="btn"
+              style={{ padding: '3px 8px', fontSize: 11 }}
+              title="Export chart as PNG"
+              onClick={() => {
+                const baseName = art.file.replace(/\.[^.]+$/, '') || 'chart';
+                downloadSvgAsPng(svgId, `${baseName}.png`);
+              }}
+            >
+              <Download size={12} /> PNG
+            </button>
+          )}
           <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>{art.file}</span>
         </div>
       </div>
 
-      {art.type === 'chart' && <SvgChart data={art.data as ChartArtifactData} />}
+      {art.type === 'chart' && <SvgChart data={art.data as ChartArtifactData} svgId={svgId} />}
 
       {art.type === 'table' && (() => {
         const tbl = art.data as TableArtifactData;
@@ -359,6 +412,8 @@ const renderArtifact = (art: LoadedArtifact, idx: number) => {
 
 export const ResultsPanel: React.FC<ResultsPanelProps> = ({ app, result, onSelectRun }) => {
   const [history, setHistory] = useState<RunHistoryItem[]>([]);
+  const [compareRunId, setCompareRunId] = useState<string>('');
+  const [compareResult, setCompareResult] = useState<RunResult | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -374,6 +429,23 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({ app, result, onSelec
       cancelled = true;
     };
   }, [app.id, result?.runId]);
+
+  useEffect(() => {
+    setCompareRunId('');
+    setCompareResult(null);
+  }, [app.id]);
+
+  const handleSelectCompare = async (runId: string) => {
+    setCompareRunId(runId);
+    if (!runId) {
+      setCompareResult(null);
+      return;
+    }
+    const res = await fetch(`/api/apps/${app.id}/runs/${encodeURIComponent(runId)}`);
+    if (res.ok) {
+      setCompareResult((await res.json()) as RunResult);
+    }
+  };
 
   return (
     <div>
@@ -397,21 +469,44 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({ app, result, onSelec
         </div>
 
         {history.length > 0 && onSelectRun && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Run History:</span>
-            <select
-              className="input-base"
-              style={{ width: 220, padding: '4px 8px', fontSize: 12 }}
-              value={result?.runId || ''}
-              onChange={(e) => e.target.value && onSelectRun(e.target.value)}
-            >
-              {!result && <option value="">Select a past run ({history.length})...</option>}
-              {history.map((h) => (
-                <option key={h.runId} value={h.runId}>
-                  {h.timestamp ? new Date(h.timestamp).toLocaleString() : h.runId}
-                </option>
-              ))}
-            </select>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Run History:</span>
+              <select
+                className="input-base"
+                style={{ width: 200, padding: '4px 8px', fontSize: 12 }}
+                value={result?.runId || ''}
+                onChange={(e) => e.target.value && onSelectRun(e.target.value)}
+              >
+                {!result && <option value="">Select a past run ({history.length})...</option>}
+                {history.map((h) => (
+                  <option key={h.runId} value={h.runId}>
+                    {h.timestamp ? new Date(h.timestamp).toLocaleString() : h.runId}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {history.length > 1 && result && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Compare:</span>
+                <select
+                  className="input-base"
+                  style={{ width: 190, padding: '4px 8px', fontSize: 12 }}
+                  value={compareRunId}
+                  onChange={(e) => handleSelectCompare(e.target.value)}
+                >
+                  <option value="">None (Single View)</option>
+                  {history
+                    .filter((h) => h.runId !== result.runId)
+                    .map((h) => (
+                      <option key={h.runId} value={h.runId}>
+                        {h.timestamp ? new Date(h.timestamp).toLocaleString() : h.runId}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -429,7 +524,24 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({ app, result, onSelec
         </div>
       )}
 
-      {result && result.artifacts.map(renderArtifact)}
+      {result && !compareResult && result.artifacts.map((art, i) => renderArtifact(art, i, 'main'))}
+
+      {result && compareResult && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)', marginBottom: 10 }}>
+              Primary: <code>{result.runId}</code>
+            </div>
+            {result.artifacts.map((art, i) => renderArtifact(art, i, 'primary'))}
+          </div>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--success)', marginBottom: 10 }}>
+              Compare: <code>{compareResult.runId}</code>
+            </div>
+            {compareResult.artifacts.map((art, i) => renderArtifact(art, i, 'compare'))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
