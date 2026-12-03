@@ -29,7 +29,7 @@ This document tracks identified bugs, imperfections, and future improvement idea
 - [x] **Implement Unused Schema Features (`group`, `required`)**: Support collapsible parameter groups (`group`) and required-field validation (`required`) in `PluginPanel.tsx` (conditional `visibleWhen` still pending).
 - [x] **File Picker / Path Autocomplete**: Add a server-backed file picker modal (`GET /api/fs/list` + `FilePickerModal`) for `type: "file"` controls.
 - [x] **Persist Parameter Presets**: Save `paramsState` per app in `localStorage` so values survive reloads (named presets still pending).
-- [ ] **Live JSON Schema Validation**: Validate `appbench.json` edits in `ManifestEditorPanel.tsx` against `schemas/appbench.schema.json` (e.g., via `ajv`) before saving.
+- [x] **Live JSON Schema Validation**: Validate `appbench.json` edits live in `ManifestEditorPanel.tsx` against `appbench.schema.json` rules before saving.
 
 ### Visualization & Terminal
 - [x] **Interactive Charts & Export**: Add hover crosshairs/readouts on `SvgChart` and **Export CSV** buttons on chart and table cards in `ResultsPanel.tsx` (zoom/pan & PNG export still pending).

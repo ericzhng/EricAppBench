@@ -1,6 +1,118 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Save, PlusCircle } from 'lucide-react';
 import type { AppManifest, ControlType } from '../types/appbench';
+
+const VALID_ICONS = new Set(['orbit', 'activity', 'cpu', 'terminal', 'sliders', 'box', 'rocket', 'wrench', 'flask', 'database']);
+const VALID_CONTROL_TYPES = new Set(['text', 'textarea', 'number', 'slider', 'select', 'checkbox', 'color', 'file', 'section']);
+const VALID_OUTPUT_TYPES = new Set(['chart', 'table', 'markdown', 'image', 'json']);
+
+function validateManifestJson(rawText: string, expectedAppId: string): { parsed: AppManifest | null; errors: string[] } {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(rawText);
+  } catch (err) {
+    return { parsed: null, errors: [`JSON syntax error: ${(err as Error).message}`] };
+  }
+
+  const errors: string[] = [];
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return { parsed: null, errors: ['Root manifest must be a JSON object.'] };
+  }
+
+  const m = obj as Record<string, unknown>;
+  if (typeof m.id !== 'string' || !/^[a-z0-9-]+$/.test(m.id)) {
+    errors.push('"id" must be a non-empty kebab-case string (a-z, 0-9, -).');
+  } else if (m.id !== expectedAppId) {
+    errors.push(`"id" ("${m.id}") must match the app folder name ("${expectedAppId}").`);
+  }
+
+  if (typeof m.name !== 'string' || !m.name.trim()) {
+    errors.push('"name" is required and must be a non-empty string.');
+  }
+  if (m.icon !== undefined && (typeof m.icon !== 'string' || !VALID_ICONS.has(m.icon))) {
+    errors.push(`"icon" must be one of: ${Array.from(VALID_ICONS).join(', ')}.`);
+  }
+
+  if (!Array.isArray(m.plugins)) {
+    errors.push('"plugins" is required and must be an array.');
+  } else {
+    m.plugins.forEach((p, pIdx) => {
+      if (!p || typeof p !== 'object') {
+        errors.push(`plugins[${pIdx}] must be an object.`);
+        return;
+      }
+      const pl = p as Record<string, unknown>;
+      if (typeof pl.id !== 'string' || !pl.id.trim()) errors.push(`plugins[${pIdx}].id is required.`);
+      if (typeof pl.name !== 'string' || !pl.name.trim()) errors.push(`plugins[${pIdx}].name is required.`);
+      if (!Array.isArray(pl.controls)) {
+        errors.push(`plugins[${pIdx}].controls must be an array.`);
+      } else {
+        pl.controls.forEach((c, cIdx) => {
+          if (!c || typeof c !== 'object') {
+            errors.push(`plugins[${pIdx}].controls[${cIdx}] must be an object.`);
+            return;
+          }
+          const ctrl = c as Record<string, unknown>;
+          if (typeof ctrl.id !== 'string' || !ctrl.id.trim()) errors.push(`plugins[${pIdx}].controls[${cIdx}].id is required.`);
+          if (typeof ctrl.label !== 'string') errors.push(`plugins[${pIdx}].controls[${cIdx}].label is required.`);
+          if (typeof ctrl.type !== 'string' || !VALID_CONTROL_TYPES.has(ctrl.type)) {
+            errors.push(`plugins[${pIdx}].controls[${cIdx}].type "${String(ctrl.type)}" is invalid.`);
+          }
+          if (ctrl.type === 'select' && ctrl.options !== undefined && !Array.isArray(ctrl.options)) {
+            errors.push(`plugins[${pIdx}].controls[${cIdx}].options must be an array.`);
+          }
+        });
+      }
+    });
+  }
+
+  if (!m.execution || typeof m.execution !== 'object' || Array.isArray(m.execution)) {
+    errors.push('"execution" object is required.');
+  } else {
+    const ex = m.execution as Record<string, unknown>;
+    if (typeof ex.command !== 'string' || !ex.command.trim()) {
+      errors.push('"execution.command" is required.');
+    }
+    if (ex.args !== undefined && !Array.isArray(ex.args)) {
+      errors.push('"execution.args" must be an array of strings.');
+    }
+    if (ex.timeoutSec !== undefined && (typeof ex.timeoutSec !== 'number' || ex.timeoutSec <= 0)) {
+      errors.push('"execution.timeoutSec" must be a positive number.');
+    }
+  }
+
+  if (m.postprocessing !== undefined) {
+    if (!m.postprocessing || typeof m.postprocessing !== 'object' || Array.isArray(m.postprocessing)) {
+      errors.push('"postprocessing" must be an object.');
+    } else {
+      const pp = m.postprocessing as Record<string, unknown>;
+      if (pp.outputs !== undefined) {
+        if (!Array.isArray(pp.outputs)) {
+          errors.push('"postprocessing.outputs" must be an array.');
+        } else {
+          pp.outputs.forEach((o, oIdx) => {
+            if (!o || typeof o !== 'object') {
+              errors.push(`postprocessing.outputs[${oIdx}] must be an object.`);
+              return;
+            }
+            const out = o as Record<string, unknown>;
+            if (typeof out.type !== 'string' || !VALID_OUTPUT_TYPES.has(out.type)) {
+              errors.push(`postprocessing.outputs[${oIdx}].type "${String(out.type)}" is invalid.`);
+            }
+            if (typeof out.title !== 'string' || !out.title.trim()) {
+              errors.push(`postprocessing.outputs[${oIdx}].title is required.`);
+            }
+            if (typeof out.file !== 'string' || !out.file.trim()) {
+              errors.push(`postprocessing.outputs[${oIdx}].file is required.`);
+            }
+          });
+        }
+      }
+    }
+  }
+
+  return { parsed: errors.length === 0 ? (obj as AppManifest) : null, errors };
+}
 
 interface ManifestEditorPanelProps {
   app: AppManifest;
@@ -30,22 +142,24 @@ const CONTROL_TEMPLATES: Record<ControlType, Record<string, unknown>> = {
 
 export const ManifestEditorPanel: React.FC<ManifestEditorPanelProps> = ({ app, onSave }) => {
   const [text, setText] = useState(() => JSON.stringify(app, null, 2));
-  const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const validation = useMemo(() => validateManifestJson(text, app.id), [text, app.id]);
 
   useEffect(() => {
     setText(JSON.stringify(app, null, 2));
-    setError(null);
+    setSaveError(null);
   }, [app]);
 
   const handleSave = async () => {
+    if (!validation.parsed) return;
     try {
-      const parsed = JSON.parse(text) as AppManifest;
-      setError(null);
+      setSaveError(null);
       setSaving(true);
-      await onSave(parsed);
+      await onSave(validation.parsed);
     } catch (err) {
-      setError((err as Error).message);
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -61,9 +175,9 @@ export const ManifestEditorPanel: React.FC<ManifestEditorPanelProps> = ({ app, o
       const tpl = { ...CONTROL_TEMPLATES[type], id: `${type}_${uniqueSuffix}` };
       parsed.plugins[0].controls.push(tpl as never);
       setText(JSON.stringify(parsed, null, 2));
-      setError(null);
+      setSaveError(null);
     } catch (err) {
-      setError(`Fix JSON syntax before inserting control: ${(err as Error).message}`);
+      setSaveError(`Fix JSON syntax before inserting control: ${(err as Error).message}`);
     }
   };
 
@@ -79,7 +193,12 @@ export const ManifestEditorPanel: React.FC<ManifestEditorPanelProps> = ({ app, o
             Add or customize UI controls in any plugin&apos;s <code>controls</code> array, then click Save &amp; Reload.
           </p>
         </div>
-        <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
+        <button
+          className="btn btn-primary"
+          onClick={handleSave}
+          disabled={saving || validation.errors.length > 0}
+          title={validation.errors.length > 0 ? 'Fix validation errors before saving' : 'Save manifest and reload'}
+        >
           <Save size={13} />
           {saving ? 'Saving...' : 'Save & Reload'}
         </button>
@@ -94,7 +213,7 @@ export const ManifestEditorPanel: React.FC<ManifestEditorPanelProps> = ({ app, o
         ))}
       </div>
 
-      {error && (
+      {(saveError || validation.errors.length > 0) && (
         <div
           style={{
             background: 'rgba(241, 76, 76, 0.12)',
@@ -106,7 +225,10 @@ export const ManifestEditorPanel: React.FC<ManifestEditorPanelProps> = ({ app, o
             fontSize: 12,
           }}
         >
-          {error}
+          {saveError && <div>{saveError}</div>}
+          {validation.errors.map((err, i) => (
+            <div key={i}>&bull; {err}</div>
+          ))}
         </div>
       )}
 
