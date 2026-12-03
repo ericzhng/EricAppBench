@@ -1,0 +1,69 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-electron/
+out/
+*.tsbuildinfo
+
+# AppBench runtime run outputs
+.runs/
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# C / C++ / CMake / Fortran build artifacts
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+*.pdb
+*.ilk
+*.exp
+*.mod
+*.smod
+
+# MATLAB / Simulink
+*.asv
+*.m~
+*.mex*
+*.slxc
+slprj/
+matlab_crash_dump.*
+
+# Julia
+*.jl.cov
+*.jl.*.cov
+*.jl.mem
+.julia/
+
+# Rust / Cargo
+target/
+
+# Logs & environment variables
+*.log
+npm-debug.log*
+.env
+.env.local
+.env.*.local
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
